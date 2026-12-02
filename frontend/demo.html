@@ -25,6 +25,11 @@
   #ptt { font-size: 22px; padding: 18px 40px; border-radius: 12px; background: #2a5; color: #fff;
          user-select: none; touch-action: none; }
   #ptt.down { background: #c33; }
+  #cmd { margin: 0 0 14px; padding: 18px 20px; border-radius: 10px; background: #1c1c1c; font-size: 30px;
+         font-weight: 600; min-height: 1.3em; transition: background .3s; }
+  #cmd.hit { background: #1f5f32; }
+  #cmd.miss { background: #4a2b14; font-size: 20px; font-weight: 400; color: #ddd; }
+  #cmd small { display: block; font-size: 13px; font-weight: 400; color: #bbb; margin-top: 4px; }
   #chromeInfo { font-size: 14px; color: #aaa; margin: 0 0 10px; line-height: 1.5; }
   #chromeInfo b { color: #eee; }
   label { font-size: 14px; color: #ccc; }
@@ -43,6 +48,7 @@
 <main id="main" class="single">
   <section>
     <h2>Parakeet (сървър) <span id="speaking" class="speaking">тишина</span></h2>
+    <div id="cmd">чакам команда…</div>
     <div id="partial" class="partial"></div>
     <div id="log" class="log"></div>
   </section>
@@ -91,6 +97,16 @@
       $("speaking").textContent = active ? "говори…" : "тишина";
     },
     onPartial(text) { $("partial").textContent = text; },
+    onCommand(c) {
+      const el = $("cmd");
+      el.className = c.id ? "hit" : "miss";
+      el.textContent = c.id ? c.label : "не е команда: „" + c.text + "“";
+      const s = document.createElement("small");
+      s.textContent = c.id
+        ? `${c.id} · сходство ${(c.score * 100).toFixed(0)}% · чух: „${c.text}“`
+        : Object.entries(c.slots || {}).map(([k, v]) => `${k}: ${v.value || "?"} (${v.word || "—"} ${(v.score * 100).toFixed(0)}%)`).join(" · ");
+      el.appendChild(s);
+    },
     onFinal(text, seg, info) {
       $("partial").textContent = "";
       if (text) addLine($("log"), text, `${clock()} · ${info.duration}s · ${Math.round(info.latency * 1000)} ms`);

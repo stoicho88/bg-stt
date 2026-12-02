@@ -24,6 +24,34 @@ def _providers() -> list[str]:
 
 
 # --------------------------------------------------------------------------- ASR
+# Българска азбука – всичко друго (латиница, ы, э, ё, і, ї, є, ј, љ…) се блокира в декодера
+BG_LETTERS = set("абвгдежзийклмнопрстуфхцчшщъьюяѝ")
+
+
+def _token_allowed_bg(tok: str) -> bool:
+    if tok.startswith("<") and tok.endswith(">"):          # служебни: <blk>, <unk>…
+        return True
+    return all(ch in BG_LETTERS for ch in tok.lower() if ch.isalpha())
+
+
+def restrict_vocab_bg(asr) -> int:
+    """Маска върху логитите на transducer декодера (Parakeet): само български токени."""
+    vocab = getattr(asr, "_vocab", None)
+    if not vocab or not hasattr(asr, "_decode"):
+        raise RuntimeError("моделът не поддържа маска на речника")
+    bias = np.zeros(asr._vocab_size, dtype=np.float32)
+    blocked = [i for i, t in vocab.items() if i < len(bias) and not _token_allowed_bg(t)]
+    bias[blocked] = -1e4
+    orig = asr._decode
+
+    def _decode(prev_tokens, prev_state, encoder_out):
+        logits, step, state = orig(prev_tokens, prev_state, encoder_out)
+        return logits + bias[: logits.shape[-1]], step, state
+
+    asr._decode = _decode
+    return len(blocked)
+
+
 class ParakeetASR:
     def __init__(self) -> None:
         import onnx_asr
@@ -36,17 +64,33 @@ class ParakeetASR:
             quantization=settings.asr_quant or None,
             providers=_providers(),
         )
+        self.kwargs: dict = {}
+        lang = settings.asr_language
+        if lang and "canary" in settings.asr_model:
+            self.kwargs = {"language": lang}                  # Canary има изричен езиков токен
+            log.info("Език: %s (езиков токен на Canary)", lang)
+        elif lang == "bg":
+            n = restrict_vocab_bg(self.model.asr)
+            log.info("Език: само български – блокирани %d от %d токена", n, self.model.asr._vocab_size)
 
     def transcribe(self, audio: np.ndarray) -> str:
         if len(audio) < SR // 10:
             return ""
-        return str(self.model.recognize(audio, sample_rate=SR)).strip()
+        return str(self.model.recognize(audio, sample_rate=SR, **self.kwargs)).strip()
 
 
 class DummyASR:
     """За тестове без модел – връща продължителността на сегмента."""
 
+    def __init__(self) -> None:
+        import os
+        self.texts = [t.strip() for t in os.getenv("DUMMY_TEXT", "").split("|") if t.strip()]
+        self.i = 0
+
     def transcribe(self, audio: np.ndarray) -> str:
+        if self.texts:                      # DUMMY_TEXT="сако горе ляво|подплата долу дясно"
+            self.i += 1
+            return self.texts[(self.i - 1) % len(self.texts)]
         return f"тест реч {len(audio) / SR:.1f} секунди"
 
 

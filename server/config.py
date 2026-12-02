@@ -34,6 +34,7 @@ class Settings:
     asr_model_path: str = os.getenv("ASR_MODEL_PATH", "")    # локална папка (офлайн)
     asr_quant: str = os.getenv("ASR_QUANT", "")              # "" | int8
     device: str = os.getenv("STT_DEVICE", "cuda")            # cuda | cpu
+    asr_language: str = os.getenv("ASR_LANGUAGE", "bg")      # bg = само български; празно = свободно
 
     vad_backend: str = os.getenv("VAD_BACKEND", "silero")    # silero | energy
     vad_threshold: float = _f("VAD_THRESHOLD", 0.6)          # по-високо = по-малко фалшиви от машините
@@ -49,6 +50,7 @@ class Settings:
     denoise_atten_lim_db: float | None = _opt_f("DENOISE_ATTEN_LIM_DB", 30)
 
     corrections_file: str = os.getenv("CORRECTIONS_FILE", str(Path(__file__).with_name("corrections.json")))
+    commands_file: str = os.getenv("COMMANDS_FILE", str(Path(__file__).with_name("commands.json")))
     save_audio_dir: str = os.getenv("SAVE_AUDIO_DIR", "")   # записва сегментите като WAV (за тестове/дообучение)
 
 

@@ -10,7 +10,9 @@ BG STT сървър – стрийминг транскрипция на бъл�
     {"type": "ready"}
     {"type": "speech",  "active": true|false, "seg": N}
     {"type": "partial", "seg": N, "text": "..."}
-    {"type": "final",   "seg": N, "text": "...", "duration": 2.1, "latency": 0.18}
+    {"type": "final",   "seg": N, "text": "...", "duration": 2.1, "latency": 0.18, "command": id|null}
+    {"type": "command", "seg": N, "id": "sako_gore_lyavo"|null, "label": "Сако горе ляво",
+                        "score": 0.92, "text": "...", "slots": {...}}   (id=null → не е команда)
     {"type": "error",   "message": "..."}
 """
 from __future__ import annotations
@@ -27,6 +29,7 @@ from pathlib import Path
 import numpy as np
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
+from commands import CommandMatcher
 from config import settings
 from engines import SR, Corrector, load_asr, load_denoiser, load_vad
 
@@ -40,6 +43,7 @@ class Engines:
         self.vad = load_vad()
         self.denoise = load_denoiser()
         self.correct = Corrector(settings.corrections_file)
+        self.commands = CommandMatcher(settings.commands_file)
         # един worker → GPU/CPU заявките се сериализират, без борба за паметта
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="asr")
         self.transcribe(np.zeros(SR, dtype=np.float32))  # загрявка
@@ -142,8 +146,8 @@ class Segmenter:
 
 # ----------------------------------------------------------------------- Session
 class Session:
-    def __init__(self, ws: WebSocket) -> None:
-        self.ws = ws
+    def __init__(self, ws: WebSocket, peer: str = "?") -> None:
+        self.ws, self.peer = ws, peer
         self.seg = Segmenter(ENG.vad.new_stream(), ENG.vad.HOP)
         self.seg_id = 0
         self.closed_upto = 0          # последен финализиран сегмент
@@ -165,9 +169,15 @@ class Session:
             try:
                 text = await ENG.run(audio)
                 save_segment(audio, text)
+                cmd = ENG.commands.match(text) if text else None
+                latency = round(time.monotonic() - t_end, 3)
                 await self.send({"type": "final", "seg": seg_id, "text": text,
-                                 "duration": round(len(audio) / SR, 2),
-                                 "latency": round(time.monotonic() - t_end, 3)})
+                                 "duration": round(len(audio) / SR, 2), "latency": latency,
+                                 "command": cmd.id if cmd else None})
+                if cmd is not None:
+                    await self.send({"type": "command", "seg": seg_id, **cmd.as_dict()})
+                log.info("[%s] %r → %s (%.2f) %.0f ms", self.peer, text,
+                         cmd.id if cmd and cmd.id else "—", cmd.score if cmd else 0, latency * 1000)
             except Exception as e:  # noqa: BLE001
                 log.exception("ASR грешка")
                 await self.send({"type": "error", "message": str(e)})
@@ -247,8 +257,8 @@ async def ws_stt(ws: WebSocket):
         await ws.close(code=4401)
         return
     await ws.accept()
-    s = Session(ws)
     peer = f"{ws.client.host}:{ws.client.port}" if ws.client else "?"
+    s = Session(ws, peer)
     log.info("Връзка от %s", peer)
     await s.send({"type": "ready"})
     try:
