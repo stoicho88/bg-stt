@@ -99,11 +99,57 @@ _NUM_LONG = [w for w in _NUM if len(w) >= 5]
 _NUM_SHORT = [w for w in _NUM if 3 <= len(w) < 5 and _NUM[w][0] in ("unit", "hund")]
 
 
+# Корени на единиците – за разглобяване на „-надесет“ (11–19) и „-десет“ (20–90)
+_STEMS = {1: ["един", "еди", "еде", "едн"], 2: ["два", "две", "дв"], 3: ["три", "тре", "тр"],
+          4: ["четири", "четир", "четвер", "четер", "чети", "четр"], 5: ["пет", "пе"], 6: ["шест", "шес", "ше"],
+          7: ["седем", "седе", "сед"], 8: ["осем", "осе"], 9: ["девет", "деве", "дев"]}
+_TEEN_SUF = ["найсет", "надесет", "найсе", "найс", "найст", "надца", "надцат", "надесе", "найсит", "нейсет"]
+_TENS_SUF = ["десет", "йсет", "йсе", "десе", "дисет", "йсит", "дeсет", "сет"]
+
+
+def _stem(prefix: str) -> tuple[int, float]:
+    best = (0, 0.0)
+    for n, stems in _STEMS.items():
+        for st in stems:
+            sc = similarity(prefix, st)
+            if sc > best[1]:
+                best = (n, sc)
+    return best
+
+
+def _compound(tok: str) -> tuple[str, float] | None:
+    """„четвернайст“ → 14, „четирнадца“ → 14, „двайсе“ → 20, „педесет“ → 50."""
+    if len(tok) < 5:
+        return None
+    best = None   # (score, kind, value)
+    for i in range(2, len(tok) - 2):
+        pre, suf = tok[:i], tok[i:]
+        n, ps = _stem(pre)
+        if ps < 0.6:
+            continue
+        if suf.startswith("на") or suf.startswith("не"):            # 11–19
+            ss = max(similarity(suf, x) for x in _TEEN_SUF)
+            if ss >= 0.55:
+                cand = (ps + ss, "teen", 10 + n)
+                best = cand if best is None or cand[0] > best[0] else best
+        elif suf[0] in "дйс" and n >= 2:                            # 20–90
+            ss = max(similarity(suf, x) for x in _TENS_SUF)
+            if ss >= 0.6:
+                cand = (ps + ss, "tens", 10 * n)
+                best = cand if best is None or cand[0] > best[0] else best
+    return (best[1], best[2]) if best and best[0] >= 1.3 else None
+
+
 def _cls(tok: str) -> tuple[str, float] | None:
     if re.fullmatch(r"\d+(?:[.,]\d+)?", tok):
         return ("digit", float(tok.replace(",", ".")))
     if tok in _NUM:
         return _NUM[tok]
+    if len(tok) >= 4 and max(similarity(tok, w) for w in ("цяло", "цяла", "цели", "цялои")) >= 0.75:
+        return ("dec", 0)                                        # „цялои“, „цало“
+    c = _compound(tok)
+    if c:
+        return c
     if len(tok) >= 5:
         best = max(_NUM_LONG, key=lambda w: similarity(tok, w))
         if similarity(tok, best) >= 0.8:
@@ -165,8 +211,9 @@ def _parse_number(toks: list[str], i: int) -> tuple[float, int] | None:
         k = _kind(toks, j)
         if k in ("cm",):
             j += 1
-        elif k == "dec":                                           # „дванайсет цяло пет“
-            frac, j2, _ = _parse_int(toks, j + 1)
+        elif k == "dec":                                           # „дванайсет цяло (и) пет“
+            j1 = j + 2 if j + 1 < len(toks) and toks[j + 1] == "и" else j + 1
+            frac, j2, _ = _parse_int(toks, j1)
             if frac is None:
                 break
             val += frac / 10 ** len(str(int(frac)))
