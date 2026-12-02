@@ -30,14 +30,10 @@ from websockets.exceptions import ConnectionClosed
 
 from feedback import Feedback
 from mic import MicChoice, MicSelector, Resampler
+from settings import load_env
 
 # ------------------------------------------------------------------ настройки
-_env = Path(__file__).with_name(".env")
-if _env.exists():
-    for _l in _env.read_text(encoding="utf-8").splitlines():
-        if _l.strip() and not _l.startswith("#") and "=" in _l:
-            k, v = _l.split("=", 1)
-            os.environ.setdefault(k.strip(), v.strip())
+load_env(Path(__file__).with_name(".env"))
 
 SERVER_URL = os.getenv("STT_SERVER_URL", "ws://192.168.1.10:8000/ws/stt")
 STT_TOKEN = os.getenv("STT_TOKEN", "")
