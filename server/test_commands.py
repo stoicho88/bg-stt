@@ -1,4 +1,4 @@
-"""Тестове за разпознаване на команди и числа:  python test_commands.py
+"""Тестове за разпознаване на команди и числа:  python test_commands.py [-v]
 Добавяй тук реални редове от лога, които не са разпознати правилно."""
 from pathlib import Path
 
@@ -39,13 +39,45 @@ CASES = [
     ("добро утро", None, None),
 ]
 
+# Всички числа 0–99 в литературна и разговорна форма, + „и половина“ + „цяло и три“
+_U = {0: ["нула"], 1: ["едно", "един", "една"], 2: ["две", "два"], 3: ["три"], 4: ["четири"], 5: ["пет"],
+      6: ["шест"], 7: ["седем"], 8: ["осем"], 9: ["девет"]}
+_TEEN = {1: ["едина"], 2: ["двана"], 3: ["трина"], 4: ["четирина", "четирна", "четверна"], 5: ["петна"],
+         6: ["шестна", "шесна"], 7: ["седемна"], 8: ["осемна"], 9: ["деветна"]}
+_TEEN_SUF = ["йсет", "десет", "йсе", "йс", "йст", "дца"]
+_TENS = {2: ["двайсет", "двадесет", "двайсе"], 3: ["трийсет", "тридесет", "трийсе"],
+         4: ["четирийсет", "четиридесет", "четирийсе", "четирсет"], 5: ["петдесет", "педесет"],
+         6: ["шейсет", "шестдесет"], 7: ["седемдесет", "седемдесе"], 8: ["осемдесет", "осемдесе"],
+         9: ["деветдесет", "деветдесе"]}
+
+
+def _forms(n: int) -> list[str]:
+    if n < 10:
+        return _U[n]
+    if n == 10:
+        return ["десет"]
+    if n < 20:
+        return [st + suf for st in _TEEN[n - 10] for suf in _TEEN_SUF]
+    d, u = divmod(n, 10)
+    return [t if u == 0 else f"{t} и {w}" for t in _TENS[d] for w in (_U[u] if u else [""])]
+
+
+for _n in range(100):
+    for _f in _forms(_n):
+        CASES += [(f"сако горе {_f}", "sako_gore", _n),
+                  (f"подплата долу {_f} и половина", "podplata_dolu", _n + 0.5),
+                  (f"сако долу {_f} цяло и три", "sako_dolu", _n + 0.3)]
+
 if __name__ == "__main__":
+    import sys
     m = CommandMatcher(str(Path(__file__).with_name("commands.json")))
+    verbose = "-v" in sys.argv
     bad = 0
     for text, cid, val in CASES:
         r = m.match(text)
         ok = r.id == cid and (val is None or (r.value is not None and abs(r.value - val) < 1e-6))
         bad += not ok
-        print(("✓" if ok else "✗"), f"{text:45} → {r.id} {r.value} {r.reason}")
+        if verbose or not ok:
+            print(("✓" if ok else "✗"), f"{text:45} → {r.id} {r.value} {r.reason}")
     print(f"\n{len(CASES) - bad}/{len(CASES)} минават")
     raise SystemExit(1 if bad else 0)

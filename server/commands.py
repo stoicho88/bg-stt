@@ -127,7 +127,7 @@ def _compound(tok: str) -> tuple[str, float] | None:
         n, ps = _stem(pre)
         if ps < 0.6:
             continue
-        if suf.startswith("на") or suf.startswith("не"):            # 11–19
+        if suf[0] == "н" and len(suf) >= 3:                          # 11–19 („-на-“, изкривено „-но-“, „-нъ-“)
             ss = max(similarity(suf, x) for x in _TEEN_SUF)
             if ss >= 0.55:
                 cand = (ps + ss, "teen", 10 + n)
@@ -161,6 +161,13 @@ def _cls(tok: str) -> tuple[str, float] | None:
     return None
 
 
+_AND = {"и", "й", "ъ", "а", "у", "о", "е"}      # „и“ – и как го изкривява разпознаването
+
+
+def _is_and(toks, j) -> bool:
+    return j < len(toks) and toks[j] in _AND
+
+
 def _kind(toks, j) -> str | None:
     c = _cls(toks[j]) if j < len(toks) else None
     if c and c[0] == "digit" and c[1] < 10 and float(c[1]).is_integer():
@@ -175,7 +182,7 @@ def _value(toks, j) -> float:
 def _parse_int(toks: list[str], i: int) -> tuple[float | None, int, str | None]:
     val, last, j = None, None, i
     while j < len(toks):
-        if toks[j] == "и" and val is not None:
+        if _is_and(toks, j) and val is not None:
             nk = _kind(toks, j + 1)
             if (nk == "unit" and last in ("tens", "hund")) or (nk in ("tens", "teen") and last == "hund"):
                 j += 1
@@ -212,21 +219,21 @@ def _parse_number(toks: list[str], i: int) -> tuple[float, int] | None:
         if k in ("cm",):
             j += 1
         elif k == "dec":                                           # „дванайсет цяло (и) пет“
-            j1 = j + 2 if j + 1 < len(toks) and toks[j + 1] == "и" else j + 1
+            j1 = j + 2 if _is_and(toks, j + 1) else j + 1
             frac, j2, _ = _parse_int(toks, j1)
             if frac is None:
                 break
             val += frac / 10 ** len(str(int(frac)))
             j = j2
-        elif toks[j] == "и" and _kind(toks, j + 1) == "half":       # „… и половина“
+        elif _is_and(toks, j) and _kind(toks, j + 1) == "half":       # „… и половина“
             val += 0.5
             j += 2
-        elif toks[j] == "и" and _kind(toks, j + 1) == "unit" and last in ("teen", "unit", "digit"):
+        elif _is_and(toks, j) and _kind(toks, j + 1) == "unit" and last in ("teen", "unit", "digit"):
             val += _value(toks, j + 1) / 10                          # „дванайсет и пет“ = 12,5
             j += 2
             if _kind(toks, j) == "mm":
                 j += 1
-        elif toks[j] == "и":                                         # „12 сантиметра и 5 милиметра“
+        elif _is_and(toks, j):                                       # „12 сантиметра и 5 милиметра“
             mm, j2, _ = _parse_int(toks, j + 1)
             if mm is not None and _kind(toks, j2) == "mm":
                 val += mm / 10
@@ -241,7 +248,21 @@ def _parse_number(toks: list[str], i: int) -> tuple[float, int] | None:
     return val, j
 
 
+def _split_glued(toks: list[str]) -> list[str]:
+    """„итри“ → „и“, „три“; „двайсетитри“ остава за _compound."""
+    out = []
+    for t in toks:
+        if len(t) >= 3 and t[0] in "иу" and t not in _NUM and _cls(t) is None:
+            c = _cls(t[1:])
+            if c and c[0] in ("unit", "teen", "half"):
+                out += ["и", t[1:]]
+                continue
+        out.append(t)
+    return out
+
+
 def find_numbers(toks: list[str]) -> list[tuple[float, int, int]]:
+    toks = _split_glued(toks)
     out, i = [], 0
     while i < len(toks):
         r = _parse_number(toks, i)
