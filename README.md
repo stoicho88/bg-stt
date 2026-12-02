@@ -77,6 +77,12 @@ sudo loginctl enable-linger $USER
 
 `frontend/demo.html` е готова тестова страница с индикатори, VU метър и PTT бутон (или Space).
 
+**Сравнение с Chrome Web Speech:** отметката „сравни с Chrome Web Speech“ показва втора колона с вграденото
+разпознаване на браузъра. Проверява дали има български (локално или в облака), може да свали езиковия
+пакет и показва резултатите редом с Parakeet. Работи само в **Google Chrome на компютър** (не в Chromium на Pi),
+отворен през `localhost`, `https` или като локален файл. Двете колони слушат различни микрофони: агентът
+използва своя, а Chrome микрофона на компютъра. За честно сравнение пусни агента на същия компютър.
+
 **Chromium и localhost:** новите версии на Chromium могат да блокират връзка от страница в
 LAN към `127.0.0.1` (Local Network Access). Ако WebSocket-ът не се свързва, сложи
 `deploy/chromium-local-network.json` в `/etc/chromium/policies/managed/` с адреса на твоето

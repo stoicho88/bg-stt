@@ -5,20 +5,29 @@
 <title>BG STT – тест</title>
 <style>
   body { font: 18px system-ui, sans-serif; margin: 0; background: #111; color: #eee; }
-  header { display: flex; gap: 16px; align-items: center; padding: 12px 20px; background: #1c1c1c; }
+  header { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; padding: 12px 20px; background: #1c1c1c; }
   .dot { width: 12px; height: 12px; border-radius: 50%; background: #c33; display: inline-block; margin-right: 6px; }
   .ok { background: #3c6; }
+  .warn { background: #c80; }
   #meter { width: 200px; height: 10px; background: #333; border-radius: 5px; overflow: hidden; }
   #meter div { height: 100%; width: 0; background: #3c6; transition: width .08s; }
-  #speaking { padding: 2px 10px; border-radius: 10px; background: #333; }
-  #speaking.on { background: #c80; color: #000; }
-  main { padding: 20px; }
-  #log p { margin: 6px 0; padding: 8px 12px; background: #1c1c1c; border-radius: 6px; }
-  #log small { color: #888; margin-left: 8px; font-size: 13px; }
-  #partial { color: #9ad; font-style: italic; min-height: 1.5em; padding: 8px 12px; }
-  #ptt { font-size: 22px; padding: 18px 40px; border-radius: 12px; border: 0; background: #2a5; color: #fff;
+  .speaking { padding: 2px 10px; border-radius: 10px; background: #333; font-size: 15px; }
+  .speaking.on { background: #c80; color: #000; }
+  main { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; padding: 20px; }
+  main.single { grid-template-columns: 1fr; }
+  section h2 { font-size: 17px; margin: 0 0 10px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .log p { margin: 6px 0; padding: 8px 12px; background: #1c1c1c; border-radius: 6px; }
+  .log small { color: #888; margin-left: 8px; font-size: 13px; }
+  .partial { color: #9ad; font-style: italic; min-height: 1.5em; padding: 8px 12px; }
+  button { font: inherit; font-size: 15px; padding: 6px 14px; border-radius: 8px; border: 0; background: #333; color: #eee; cursor: pointer; }
+  button:disabled { opacity: .4; cursor: default; }
+  button.active { background: #c33; }
+  #ptt { font-size: 22px; padding: 18px 40px; border-radius: 12px; background: #2a5; color: #fff;
          user-select: none; touch-action: none; }
   #ptt.down { background: #c33; }
+  #chromeInfo { font-size: 14px; color: #aaa; margin: 0 0 10px; line-height: 1.5; }
+  #chromeInfo b { color: #eee; }
+  label { font-size: 14px; color: #ccc; }
 </style>
 </head>
 <body>
@@ -26,17 +35,46 @@
   <span><span id="srv" class="dot"></span>сървър</span>
   <span><span id="mic" class="dot"></span>микрофон</span>
   <div id="meter"><div></div></div>
-  <span id="speaking">тишина</span>
   <span id="mode"></span>
   <button id="ptt" hidden>Задръж и говори</button>
+  <label><input type="checkbox" id="showChrome"> сравни с Chrome Web Speech</label>
 </header>
-<main>
-  <div id="partial"></div>
-  <div id="log"></div>
+
+<main id="main" class="single">
+  <section>
+    <h2>Parakeet (сървър) <span id="speaking" class="speaking">тишина</span></h2>
+    <div id="partial" class="partial"></div>
+    <div id="log" class="log"></div>
+  </section>
+
+  <section id="chromeCol" hidden>
+    <h2>Chrome Web Speech <span id="cSpeaking" class="speaking">спрян</span></h2>
+    <div id="chromeInfo">Проверявам…</div>
+    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px">
+      <label><input type="checkbox" id="cLocal" checked> само локално (processLocally)</label>
+      <button id="cInstall" hidden>Свали български пакет</button>
+      <button id="cToggle">Старт</button>
+    </div>
+    <div id="cPartial" class="partial"></div>
+    <div id="cLog" class="log"></div>
+  </section>
 </main>
+
 <script src="stt-client.js"></script>
 <script>
   const $ = (id) => document.getElementById(id);
+  const t0 = performance.now();
+  const addLine = (logEl, text, meta) => {
+    const p = document.createElement("p");
+    p.textContent = text;
+    const s = document.createElement("small");
+    s.textContent = meta;
+    p.appendChild(s);
+    logEl.prepend(p);
+  };
+  const clock = () => new Date().toLocaleTimeString("bg-BG");
+
+  // ------------------------------------------------------------ Parakeet (агент)
   const stt = new SttClient({
     onStatus(s) {
       $("srv").classList.toggle("ok", s.server === "connected");
@@ -52,13 +90,7 @@
     onPartial(text) { $("partial").textContent = text; },
     onFinal(text, seg, info) {
       $("partial").textContent = "";
-      if (!text) return;
-      const p = document.createElement("p");
-      p.textContent = text;
-      const s = document.createElement("small");
-      s.textContent = `${info.duration}s · ${Math.round(info.latency * 1000)} ms`;
-      p.appendChild(s);
-      $("log").prepend(p);
+      if (text) addLine($("log"), text, `${clock()} · ${info.duration}s · ${Math.round(info.latency * 1000)} ms`);
     },
   });
   const ptt = $("ptt");
@@ -67,8 +99,135 @@
   ptt.addEventListener("pointerdown", down);
   ptt.addEventListener("pointerup", up);
   ptt.addEventListener("pointerleave", up);
-  addEventListener("keydown", (e) => { if (e.code === "Space" && !e.repeat) down(e); });
+  addEventListener("keydown", (e) => { if (e.code === "Space" && !e.repeat && !ptt.hidden) down(e); });
   addEventListener("keyup", (e) => { if (e.code === "Space") up(); });
+
+  // ------------------------------------------------------- Chrome Web Speech
+  // Работи в Google Chrome на компютър (не в Chromium на Pi).
+  // Нужен е сигурен контекст: localhost, https или файл отворен локално.
+  const LANG = "bg-BG";
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let rec = null, running = false, wantRunning = false, segStart = 0;
+
+  $("showChrome").addEventListener("change", (e) => {
+    $("chromeCol").hidden = !e.target.checked;
+    $("main").classList.toggle("single", !e.target.checked);
+    if (e.target.checked) checkChrome();
+    else stopChrome();
+  });
+
+  async function availability(local) {
+    // новото API: available({langs, processLocally}); по-старо: availableOnDevice(lang)
+    try {
+      if (SR.available) return await SR.available({ langs: [LANG], processLocally: local });
+      if (local && SR.availableOnDevice) return await SR.availableOnDevice(LANG);
+    } catch (e) { return "грешка: " + e.message; }
+    return "няма API";
+  }
+
+  async function checkChrome() {
+    const info = $("chromeInfo");
+    if (!SR) {
+      info.innerHTML = "Този браузър <b>няма</b> SpeechRecognition. Нужен е Google Chrome.";
+      $("cToggle").disabled = true;
+      return;
+    }
+    if (!isSecureContext) {
+      info.innerHTML = "Страницата не е в сигурен контекст (нужни са localhost, https или локален файл), затова микрофонът няма да работи.";
+    }
+    const [loc, any] = await Promise.all([availability(true), availability(false)]);
+    info.innerHTML =
+      `Български локално: <b>${loc}</b> · локално или облак: <b>${any}</b><br>` +
+      `<small>available = готов · downloadable = може да се свали · downloading = сваля се · unavailable = няма</small>`;
+    $("cInstall").hidden = !(loc === "downloadable");
+  }
+
+  $("cInstall").addEventListener("click", async () => {
+    $("cInstall").disabled = true;
+    $("chromeInfo").textContent = "Свалям езиковия пакет…";
+    try {
+      const ok = SR.install
+        ? await SR.install({ langs: [LANG], processLocally: true })
+        : await SR.installOnDevice?.(LANG);
+      $("chromeInfo").textContent = ok ? "Пакетът е инсталиран." : "Инсталацията не успя.";
+    } catch (e) {
+      $("chromeInfo").textContent = "Грешка при инсталация: " + e.message;
+    }
+    $("cInstall").disabled = false;
+    setTimeout(checkChrome, 1500);
+  });
+
+  function makeRec() {
+    const r = new SR();
+    r.lang = LANG;
+    r.continuous = true;
+    r.interimResults = true;
+    r.maxAlternatives = 1;
+    if ("processLocally" in r) r.processLocally = $("cLocal").checked;
+    else if ($("cLocal").checked) $("chromeInfo").innerHTML += "<br><b>processLocally не се поддържа – ползва облака на Google.</b>";
+
+    r.onstart = () => { running = true; setChromeUi(); };
+    r.onspeechstart = () => { segStart = performance.now(); $("cSpeaking").classList.add("on"); $("cSpeaking").textContent = "говори…"; };
+    r.onspeechend = () => { $("cSpeaking").classList.remove("on"); $("cSpeaking").textContent = "слуша"; };
+    r.onresult = (ev) => {
+      let interim = "";
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        const res = ev.results[i];
+        const text = res[0].transcript.trim();
+        if (res.isFinal) {
+          const conf = res[0].confidence ? ` · ${(res[0].confidence * 100).toFixed(0)}%` : "";
+          const dur = segStart ? ` · ${((performance.now() - segStart) / 1000).toFixed(1)}s` : "";
+          if (text) addLine($("cLog"), text, clock() + dur + conf);
+          segStart = performance.now();
+        } else {
+          interim += text + " ";
+        }
+      }
+      $("cPartial").textContent = interim;
+    };
+    r.onerror = (ev) => {
+      const hints = {
+        "network": "няма връзка с облака на Google (в Chromium това е нормално)",
+        "not-allowed": "няма разрешение за микрофона",
+        "language-not-supported": "българският не се поддържа в този режим",
+        "no-speech": null,
+        "aborted": null,
+      };
+      if (hints[ev.error] === null) return;
+      addLine($("cLog"), "⚠ " + (hints[ev.error] || ev.error), clock());
+      if (ev.error !== "no-speech") wantRunning = false;
+    };
+    r.onend = () => {
+      running = false;
+      $("cPartial").textContent = "";
+      if (wantRunning) setTimeout(() => { try { rec.start(); } catch {} }, 200); // Chrome спира сам след време
+      setChromeUi();
+    };
+    return r;
+  }
+
+  function setChromeUi() {
+    const b = $("cToggle");
+    b.textContent = wantRunning ? "Стоп" : "Старт";
+    b.classList.toggle("active", wantRunning);
+    $("cLocal").disabled = wantRunning;
+    if (!wantRunning) { $("cSpeaking").classList.remove("on"); $("cSpeaking").textContent = "спрян"; }
+    else if (running && !$("cSpeaking").classList.contains("on")) $("cSpeaking").textContent = "слуша";
+  }
+
+  function stopChrome() {
+    wantRunning = false;
+    if (rec) try { rec.stop(); } catch {}
+    setChromeUi();
+  }
+
+  $("cToggle").addEventListener("click", () => {
+    if (wantRunning) return stopChrome();
+    wantRunning = true;
+    rec = makeRec();
+    try { rec.start(); } catch (e) { addLine($("cLog"), "⚠ " + e.message, clock()); wantRunning = false; }
+    setChromeUi();
+  });
 </script>
 </body>
 </html>
