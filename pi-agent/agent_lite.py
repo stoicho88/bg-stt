@@ -284,7 +284,7 @@ class Feedback:
     def __init__(self):
         v = FEEDBACK_VOLUME
         self.player = None
-        if shutil.which("paplay"):
+        if shutil.which("paplay") and pulse_available():
             self.player = ["paplay", "--raw", "--rate=16000", "--format=s16le", "--channels=1", "--latency-msec=100"]
         elif shutil.which("aplay"):
             self.player = ["aplay", "-q", "-f", "S16_LE", "-r", "16000", "-c", "1", "-t", "raw"]
@@ -416,7 +416,8 @@ class Agent:
                 alsa_pcm = None
                 if cmd[0] == "alsa":
                     alsa_pcm = await loop.run_in_executor(None, lambda: alsa_ctypes.AlsaPCM(cmd[1], capture=True))
-                    self.fb.alsa_out = cmd[2] if not self.fb.player else None
+                    self.fb.player = None              # без PulseAudio paplay не работи → сигналите през ALSA
+                    self.fb.alsa_out = cmd[2]
                     snap = alsa_ctypes.snapshot()
                     label = label + " – ALSA"
                 else:
