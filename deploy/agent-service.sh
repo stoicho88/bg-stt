@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Услуга (systemd) за агента на клиента (Pi или компютър).
+# Сам избира: agent.py (venv, Python 3.10+) или agent_lite.py (системен python3 3.7+, без пакети).
 # Агентът трябва да е в звуковата сесия (PipeWire/PulseAudio) на потребителя, който е влязъл
 # (kiosk потребителят). Затова услугата върви като ТОЗИ потребител.
 #
@@ -16,11 +17,23 @@ while [ $# -gt 0 ]; do case "$1" in --user) TARGET=$2; shift 2 ;; --root) ASROOT
 
 # папката на агента: репото (pi-agent/) или разархивиран офлайн пакет (самата папка)
 if [ -f "$ROOT/pi-agent/agent.py" ]; then AGENT="$ROOT/pi-agent"; else AGENT="$ROOT"; fi
-find_python() {
+# Пълен агент (agent.py) – venv с Python 3.10+ и numpy/sounddevice;
+# иначе лекият (agent_lite.py) – системният python3 3.7+, само стандартната библиотека.
+pick_runner() {
   for p in "$AGENT/venv/bin/python" "$ROOT/venv/bin/python"; do
-    [ -x "$p" ] && "$p" -c 'import sys; sys.exit(sys.version_info < (3, 10))' && { echo "$p"; return; }
+    if [ -x "$p" ] && "$p" -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2>/dev/null \
+       && "$p" -c 'import numpy, sounddevice, websockets' 2>/dev/null; then
+      PY=$p; SCRIPT=agent.py; return
+    fi
   done
-  echo "!! Няма venv с Python 3.10+ (на Pi: ./offline/install.sh)" >&2; exit 1
+  if [ -f "$AGENT/agent_lite.py" ]; then
+    for p in python3 python; do
+      if command -v $p >/dev/null && $p -c 'import sys; sys.exit(sys.version_info < (3, 7))' 2>/dev/null; then
+        PY=$(command -v $p); SCRIPT=agent_lite.py; return
+      fi
+    done
+  fi
+  echo "!! Няма нито venv за agent.py, нито python3 3.7+ за agent_lite.py" >&2; exit 1
 }
 
 if [ "$ASROOT" = 1 ]; then
@@ -37,11 +50,12 @@ JC="journalctl -u $NAME"; [ "$MODE" = user ] && JC="journalctl --user -u $NAME"
 
 case "$CMD" in
 install)
-  PY=$(find_python)
-  "$PY" -c 'import numpy, websockets' 2>/dev/null || { echo "!! Във venv липсват пакети (numpy, websockets)"; exit 1; }
-  "$PY" -c 'import sounddevice' 2>/dev/null || {
-    echo "!! Няма системната библиотека PortAudio: Arch – pacman -S portaudio (или ./offline/install.sh),"
-    echo "   Ubuntu – apt install libportaudio2"; exit 1; }
+  pick_runner
+  echo "Агент: $SCRIPT с $PY ($($PY --version 2>&1))"
+  if [ "$SCRIPT" = agent_lite.py ]; then
+    command -v parec >/dev/null || command -v arecord >/dev/null || \
+      { echo "!! Няма нито parec (PulseAudio), нито arecord (ALSA) за запис"; exit 1; }
+  fi
   [ -f "$AGENT/.env" ] || { cp "$AGENT/.env.example" "$AGENT/.env"; echo "Създаден .env – задай STT_SERVER_URL в $AGENT/.env"; }
   mkdir -p "$(dirname "$UNIT")"
   if [ "$MODE" = user ]; then
@@ -52,7 +66,7 @@ After=pipewire.service pipewire-pulse.service pulseaudio.service network-online.
 
 [Service]
 WorkingDirectory=$AGENT
-ExecStart=$PY agent.py
+ExecStart=$PY $SCRIPT
 Environment=PYTHONUNBUFFERED=1
 Restart=always
 RestartSec=3
@@ -63,8 +77,14 @@ UNIT
   else
     UIDN=$(id -u "$RUNAS")
     AUDIO_ENV=""
-    [ "$RUNAS" != root ] && AUDIO_ENV="Environment=XDG_RUNTIME_DIR=/run/user/$UIDN
+    # къде е PulseAudio: сесията на потребителя или системен (system-wide) режим
+    if [ -S "/run/user/$UIDN/pulse/native" ] || [ "$RUNAS" != root ]; then
+      AUDIO_ENV="Environment=XDG_RUNTIME_DIR=/run/user/$UIDN
 Environment=PULSE_SERVER=unix:/run/user/$UIDN/pulse/native"
+    elif [ -S /run/pulse/native ] || [ -S /var/run/pulse/native ]; then
+      AUDIO_ENV="Environment=PULSE_SERVER=unix:/run/pulse/native"
+    fi
+    [ -n "$AUDIO_ENV" ] && echo "PulseAudio: $(echo "$AUDIO_ENV" | grep PULSE_SERVER | cut -d= -f3)"
     cat > "$UNIT" <<UNIT
 [Unit]
 Description=BG STT агент (микрофон → сървър)
@@ -74,7 +94,7 @@ Wants=network-online.target
 [Service]
 User=$RUNAS
 WorkingDirectory=$AGENT
-ExecStart=$PY agent.py
+ExecStart=$PY $SCRIPT
 Environment=PYTHONUNBUFFERED=1
 $AUDIO_ENV
 Restart=always

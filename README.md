@@ -78,6 +78,27 @@ nano .env                          # STT_SERVER_URL=ws://IP_НА_СЪРВЪРА:
 ./deploy/agent-service.sh install  # услуга (като влезлия потребител – kiosk)
 ```
 
+### Стари устройства (Python 3.7+, без инсталация) – `agent_lite.py`
+
+За устройства със стара система (напр. Arch ARM от 2019 г.: Python 3.7, pacman 5.1, който не
+отваря днешните `.zst` пакети) има **лек агент**. Ползва само стандартната библиотека на
+Python, без numpy, sounddevice и websockets:
+- запис през `parec` (PulseAudio) или `arecord` (ALSA), директно 16 kHz моно;
+- сигнали през `paplay` / `aplay`;
+- WebSocket: библиотеката `websockets`, ако е инсталирана (напр. 11.0.3), иначе вградена реализация;
+- избор на микрофон (USB > жак) и превключване – през `pactl`;
+- същият протокол към сървъра и страницата. Говорът (espeak) не се поддържа, само сигнали.
+
+```bash
+cd pi-agent/offline && ./lite-package.sh            # → bg-stt-agent-lite.tar.gz (~20 KB)
+scp bg-stt-agent-lite.tar.gz alarm@IP_НА_PI:~/
+# на устройството:
+tar xzf bg-stt-agent-lite.tar.gz && cd bg-stt-agent
+nano .env                                            # STT_SERVER_URL, STATION_ID
+python3 agent_lite.py                                # тест
+./deploy/agent-service.sh install --root             # услуга (сама избира agent_lite.py)
+```
+
 ### Агентът като услуга (daemon)
 
 ```bash
