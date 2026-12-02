@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
 # Сваля ВСИЧКО за агента в една папка и прави архив за инсталация без интернет.
 #
-#   ./download.sh                 # от всяка машина с интернет (напр. Ubuntu): системните пакети на
-#                                 #   Arch Linux ARM + Python пакетите за Raspberry Pi (ARM64)
-#   ./download.sh 3.13            # с изрично зададена версия на Python (иначе – тази от Arch)
-#   ARCH_REPO=armv7h ./download.sh# за 32-битово Pi
+#   ./download.sh                 # от всяка машина с интернет (напр. Ubuntu) – за 64-битово Pi (aarch64)
+#   ARCH_REPO=armv7h ./download.sh# за 32-битово Pi (uname -m → armv7l)
 #   SKIP_ARCH=1 ./download.sh     # без системните пакети (ако на Pi вече ги има)
 #
 # Резултат: bg-stt-agent-offline.tar.gz → копира се на Pi-то → tar xzf … && cd bg-stt-agent && ./offline/install.sh
@@ -37,26 +35,11 @@ if [ "${SKIP_ARCH:-0}" != "1" ]; then
   "$DPY" fetch_arch.py --arch "$ARCH_REPO" ${ARCH_MIRROR:+--mirror "$ARCH_MIRROR"} ${ARCH_FULL:+--full}
   [ -z "$PYVER" ] && [ -s pkgs/PYVER ] && PYVER=$(cat pkgs/PYVER)
 fi
-[ -z "$PYVER" ] && { echo "Не знам версията на Python на Pi – подай я: ./download.sh 3.14"; exit 1; }
 
-case "$ARCH" in
-  aarch64|arm64) PLATS=(manylinux_2_28_aarch64 manylinux_2_17_aarch64 manylinux2014_aarch64 linux_aarch64) ;;
-  armv7l)        PLATS=(manylinux_2_31_armv7l manylinux_2_17_armv7l linux_armv7l) ;;
-  x86_64|amd64)  PLATS=(manylinux_2_28_x86_64 manylinux_2_17_x86_64 manylinux2014_x86_64 linux_x86_64) ;;
-  *) echo "Непозната архитектура $ARCH"; exit 1 ;;
-esac
-PLATARGS=(); for p in "${PLATS[@]}"; do PLATARGS+=(--platform "$p"); done
 
 rm -rf wheels && mkdir -p wheels
-
-echo "== Python пакети за $ARCH / Python $PYVER"
-"$DPY" -m pip download -r "$AGENT/requirements.txt" -d wheels \
-  --only-binary=:all: --python-version "$PYVER" --implementation cp "${PLATARGS[@]}" \
-  || { echo "!! Някой пакет няма готов файл – свалям изходния код + setuptools за сглобяване на Pi"
-       "$DPY" -m pip download -r "$AGENT/requirements.txt" -d wheels --no-binary websockets \
-         --python-version "$PYVER" --implementation cp "${PLATARGS[@]}" --only-binary numpy,cffi || true
-       "$DPY" -m pip download setuptools wheel -d wheels --only-binary=:all: --python-version "$PYVER" || true; }
-"$DPY" -m pip download pip -d wheels --only-binary=:all: --python-version "$PYVER" --no-deps
+echo "== Python: sounddevice (чист Python – за всяка архитектура; numpy/cffi/websockets са пакети на Arch)"
+"$DPY" -m pip download sounddevice -d wheels --no-deps --only-binary=:all: -q
 
 echo "== Архив"
 OUT="$HERE/bg-stt-agent-offline.tar.gz"
@@ -68,7 +51,7 @@ cp -r wheels install.sh "$TMP/bg-stt-agent/offline/"
 [ -d pkgs ] && cp -r pkgs "$TMP/bg-stt-agent/offline/"
 cp "$AGENT/../frontend/"* "$TMP/bg-stt-agent/frontend/" 2>/dev/null || true
 cp "$AGENT/../deploy/agent-service.sh" "$TMP/bg-stt-agent/deploy/"
-echo "$ARCH python$PYVER $(date +%F)" > "$TMP/bg-stt-agent/offline/BUILD"
+echo "$ARCH_REPO python${PYVER:-?} $(date +%F)" > "$TMP/bg-stt-agent/offline/BUILD"
 tar czf "$OUT" -C "$TMP" bg-stt-agent && rm -rf "$TMP"
 echo
 ls wheels | sed 's/^/  /'

@@ -57,14 +57,18 @@ cd pi-agent/offline
 ./download.sh            # системните пакети на Arch ARM + Python пакетите за Pi (ARM64)
 ```
 Скриптът:
-- чете хранилищата на Arch Linux ARM без pacman и сваля `python`, `portaudio`, `libpulse`,
-  `espeak-ng` и `alsa-utils` с всички зависимости, като пропуска базовите библиотеки, които
-  всяко Arch има. С `ARCH_FULL=1` ги включва и тях;
-- сваля Python пакетите (`numpy`, `sounddevice`, `websockets`) за **същата версия на Python**,
-  която е в Arch;
+- чете хранилищата на Arch Linux ARM без pacman и сваля `python`, `python-numpy`, `python-cffi`,
+  `python-websockets`, `portaudio`, `libpulse`, `espeak-ng` и `alsa-utils` с всички зависимости,
+  като пропуска базовите библиотеки, които всяко Arch има. С `ARCH_FULL=1` ги включва и тях.
+  Python библиотеките са пакети на Arch, затова съвпадат с архитектурата и версията на Python;
+- добавя `sounddevice` (чист Python, работи навсякъде);
 - прави `bg-stt-agent-offline.tar.gz` с агента, пакетите и инсталатора.
 
-За 32-битово Pi: `ARCH_REPO=armv7h ./download.sh`.
+**Архитектура:** провери на Pi-то с `uname -m`:
+- `aarch64` (64-битово): `./download.sh`
+- `armv7l` (32-битово): `ARCH_REPO=armv7h ./download.sh`
+
+Инсталаторът отказва, ако архитектурата не съвпада.
 
 На Pi-то (без интернет):
 ```bash

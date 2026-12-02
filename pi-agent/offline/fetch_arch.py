@@ -24,7 +24,8 @@ import tarfile
 import urllib.request
 from pathlib import Path
 
-DEFAULT_PKGS = ["python", "portaudio", "libpulse", "espeak-ng", "alsa-utils"]
+DEFAULT_PKGS = ["python", "python-numpy", "python-cffi", "python-websockets",
+                "portaudio", "libpulse", "espeak-ng", "alsa-utils"]
 REPOS = ["core", "extra", "alarm"]
 # Има ги във всяка инсталация на Arch – пропускат се по подразбиране (--full ги включва)
 BASE = {"filesystem", "glibc", "gcc-libs", "bash", "sh", "coreutils", "systemd", "systemd-libs",
@@ -38,7 +39,8 @@ BASE = {"filesystem", "glibc", "gcc-libs", "bash", "sh", "coreutils", "systemd",
         "brotli", "libedit"} - set(DEFAULT_PKGS)
 # Когато зависимост се предоставя от няколко пакета – кой да се вземе
 PREFER = {"jack": "pipewire-jack", "libjack.so": "pipewire-jack", "sh": "bash",
-          "libpulse.so": "libpulse", "pulse-native-provider": "pipewire-pulse"}
+          "libpulse.so": "libpulse", "pulse-native-provider": "pipewire-pulse",
+          "cblas": "cblas", "lapack": "lapack", "blas": "blas"}
 
 
 def fetch(url: str) -> bytes:
