@@ -96,6 +96,7 @@ _NUM = _forms(
     ("mm", 0, "милиметра милиметър милиметри мм"),
 )
 _NUM_LONG = [w for w in _NUM if len(w) >= 5]
+_NUM_SHORT = [w for w in _NUM if 3 <= len(w) < 5 and _NUM[w][0] in ("unit", "hund")]
 
 
 def _cls(tok: str) -> tuple[str, float] | None:
@@ -103,10 +104,14 @@ def _cls(tok: str) -> tuple[str, float] | None:
         return ("digit", float(tok.replace(",", ".")))
     if tok in _NUM:
         return _NUM[tok]
-    if len(tok) >= 5:                         # кратките думи (две, три, пет) – само точно
+    if len(tok) >= 5:
         best = max(_NUM_LONG, key=lambda w: similarity(tok, w))
         if similarity(tok, best) >= 0.8:
             return _NUM[best]
+    elif len(tok) >= 3:                       # кратките (пет, две, шест) – допуска 1 грешна буква,
+        near = {_NUM[w] for w in _NUM_SHORT if levenshtein(tok, w) == 1}   # само ако е еднозначно
+        if len(near) == 1:
+            return near.pop()
     return None
 
 
@@ -136,6 +141,10 @@ def _parse_int(toks: list[str], i: int) -> tuple[float | None, int, str | None]:
         k, v = c
         if val is None:
             if k == "digit":
+                # „12 5“ – цяло число и самостоятелна цифра веднага след него → 12,5
+                nxt = toks[j + 1] if j + 1 < len(toks) else ""
+                if float(v).is_integer() and re.fullmatch(r"\d", nxt):
+                    return v + int(nxt) / 10, j + 2, "digit"
                 return v, j + 1, "digit"
             if k in ("unit", "teen", "tens", "hund"):
                 val, last, j = v, k, j + 1
@@ -270,14 +279,16 @@ class CommandMatcher:
         return best[0], best[1], best[2]
 
     def _action(self, tokens: list[str]) -> tuple[str, float] | None:
-        if not self.actions or len(tokens) > 3:      # действие = кратка самостоятелна фраза
+        if not self.actions or len(tokens) > 4:      # действие = кратка самостоятелна фраза
             return None
         best = None
+        # отделни думи + слепени съседни („из три“ → „изтри“) + цялата фраза слепена
+        cands = tokens + [tokens[i] + tokens[i + 1] for i in range(len(tokens) - 1)] + ["".join(tokens)]
         for aid, words in self.actions.items():
-            for tok in tokens:
+            for tok in cands:
                 for w in words:
                     s = similarity(tok, w)
-                    if s >= 0.8 and (best is None or s > best[1]):
+                    if s >= 0.75 and (best is None or s > best[1]):
                         best = (aid, s)
         return best
 

@@ -95,14 +95,27 @@ class Feedback:
             "next": _tone(740, 300, v),
         }
         self._lock = threading.Lock()
+        # PulseAudio/PipeWire: paplay (без PortAudio → без underrun съобщения); иначе sounddevice
+        self.paplay = shutil.which("paplay") if os.getenv("FEEDBACK_PLAYER", "auto") != "sounddevice" else None
         log.info("Обратна връзка: %s (сила %.2f)", self.mode, self.vol)
 
     # ---------------------------------------------------------------- изход
+    def _out(self, audio: np.ndarray, rate: int) -> None:
+        """Блокиращо пускане (извиква се от нишка, под self._lock)."""
+        audio = np.concatenate([audio.astype(np.float32), np.zeros(rate // 20, np.float32)])  # 50 ms опашка
+        if self.paplay and self.device is None:
+            pcm = (np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes()
+            subprocess.run([self.paplay, "--raw", f"--rate={rate}", "--format=s16le", "--channels=1",
+                            "--latency-msec=100"], input=pcm, timeout=15,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            sd.play(audio, rate, device=self.device, blocking=True, latency="high")
+
     def _play(self, audio: np.ndarray, rate: int = SR) -> None:
         def run():
             with self._lock:
                 try:
-                    sd.play(audio, rate, device=self.device, blocking=True)
+                    self._out(audio, rate)
                 except Exception as e:  # noqa: BLE001
                     log.warning("Звук: %s", e)
         threading.Thread(target=run, daemon=True).start()
@@ -116,14 +129,9 @@ class Feedback:
                     rate = w.getframerate()
                     x = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").astype(np.float32) / 32768
                 beep = self.sounds[prefix]
-                if rate != SR:   # сигналът се пуска отделно, за да не ресемплираме
-                    with self._lock:
-                        sd.play(beep, SR, device=self.device, blocking=True)
-                        sd.play(x * min(1.0, self.vol * 3), rate, device=self.device, blocking=True)
-                else:
-                    with self._lock:
-                        sd.play(np.concatenate([beep, np.zeros(SR // 20, np.float32), x * min(1.0, self.vol * 3)]),
-                                SR, device=self.device, blocking=True)
+                with self._lock:          # сигналът и говорът – един след друг, всеки в родната си честота
+                    self._out(beep, SR)
+                    self._out(x * min(1.0, self.vol * 3), rate)
             except Exception as e:  # noqa: BLE001
                 log.warning("Говор: %s", e)
                 self._play(self.sounds[prefix])

@@ -1,5 +1,6 @@
 """Настройки от environment променливи (или .env файл до app.py)."""
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -9,7 +10,8 @@ if _env.exists():
         line = line.strip()
         if line and not line.startswith("#") and "=" in line:
             k, v = line.split("=", 1)
-            os.environ.setdefault(k.strip(), v.strip())
+            v = re.split(r"\s+#", v, maxsplit=1)[0].strip().strip("\"'")   # без коментара след стойността
+            os.environ.setdefault(k.strip(), v)
 
 
 def _f(name: str, default: float) -> float:
