@@ -33,7 +33,7 @@
 <body>
 <header>
   <span><span id="srv" class="dot"></span>сървър</span>
-  <span><span id="mic" class="dot"></span>микрофон</span>
+  <span><span id="mic" class="dot"></span><span id="micName">микрофон</span></span>
   <div id="meter"><div></div></div>
   <span id="mode"></span>
   <button id="ptt" hidden>Задръж и говори</button>
@@ -79,6 +79,9 @@
     onStatus(s) {
       $("srv").classList.toggle("ok", s.server === "connected");
       $("mic").classList.toggle("ok", s.mic === "ok");
+      const kinds = { usb: "USB", jack: "жак", internal: "вграден", other: "" };
+      $("micName").textContent = s.mic === "ok" && s.mic_name
+        ? `${kinds[s.mic_kind] ? kinds[s.mic_kind] + ": " : ""}${s.mic_name}` : "няма микрофон";
       $("mode").textContent = s.mode ? `режим: ${s.mode}` : "агентът не работи";
       $("ptt").hidden = s.mode !== "ptt";
     },

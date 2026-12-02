@@ -28,6 +28,8 @@ from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
+from mic import MicChoice, MicSelector, Resampler
+
 # ------------------------------------------------------------------ настройки
 _env = Path(__file__).with_name(".env")
 if _env.exists():
@@ -40,11 +42,8 @@ SERVER_URL = os.getenv("STT_SERVER_URL", "ws://192.168.1.10:8000/ws/stt")
 STT_TOKEN = os.getenv("STT_TOKEN", "")
 LOCAL_HOST = os.getenv("LOCAL_HOST", "127.0.0.1")
 LOCAL_PORT = int(os.getenv("LOCAL_PORT", "8765"))
-MIC_DEVICE = os.getenv("MIC_DEVICE", "")          # част от името; празно = по подразбиране
-CAPTURE_RATE = int(os.getenv("CAPTURE_RATE", "16000"))
 MODE = os.getenv("MODE", "continuous")            # continuous | ptt
 GAIN = float(os.getenv("MIC_GAIN", "1.0"))
-TARGET_RATE = 16000
 BLOCK_MS = 100
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s agent: %(message)s")
@@ -61,6 +60,9 @@ class Agent:
         self.ptt_pressed = False
         self.last_block = 0.0
         self.loop: asyncio.AbstractEventLoop | None = None
+        self.selector = MicSelector()
+        self.mic: MicChoice | None = None
+        self.resampler = Resampler(16000)
 
     # ---------------------------------------------------------------- статус
     @property
@@ -71,7 +73,8 @@ class Agent:
 
     def status(self) -> dict:
         return {"type": "status", "server": "connected" if self.server_ws else "disconnected",
-                "mic": "ok" if self.mic_ok else "error", "mode": MODE, "sending": self.sending}
+                "mic": "ok" if self.mic_ok else "error", "mode": MODE, "sending": self.sending,
+                "mic_name": self.mic.label if self.mic else "", "mic_kind": self.mic.kind if self.mic else ""}
 
     async def broadcast(self, msg: dict | str) -> None:
         data = msg if isinstance(msg, str) else json.dumps(msg, ensure_ascii=False)
@@ -82,29 +85,19 @@ class Agent:
                 self.clients.discard(c)
 
     # ------------------------------------------------------------- микрофон
-    def _find_device(self):
-        if not MIC_DEVICE:
-            return None
-        for i, d in enumerate(sd.query_devices()):
-            if d["max_input_channels"] > 0 and MIC_DEVICE.lower() in d["name"].lower():
-                return i
-        log.warning("Микрофон '%s' не е намерен, ползвам този по подразбиране", MIC_DEVICE)
-        return None
-
     def _callback(self, indata, frames, t, status) -> None:  # нишка на PortAudio
         if status:
             log.debug("audio status: %s", status)
         self.last_block = time.monotonic()
-        block = indata[:, 0].copy()
+        block = indata.mean(axis=1) if indata.shape[1] > 1 else indata[:, 0].copy()
         self.loop.call_soon_threadsafe(self._enqueue, block)
 
     def _enqueue(self, block: np.ndarray) -> None:
-        x = block.astype(np.float32) / 32768.0
-        if CAPTURE_RATE != TARGET_RATE:
-            from scipy.signal import resample_poly
-            x = resample_poly(x, TARGET_RATE, CAPTURE_RATE).astype(np.float32)
+        x = self.resampler(block.astype(np.float32) / 32768.0)
         if GAIN != 1.0:
             x = np.clip(x * GAIN, -1, 1)
+        if len(x) == 0:
+            return
         rms = float(np.sqrt(np.mean(x ** 2)))
         asyncio.ensure_future(self.broadcast({"type": "level", "rms": round(rms, 4)}))
         if not self.sending:
@@ -113,29 +106,48 @@ class Agent:
             self.audio_q.get_nowait()
         self.audio_q.put_nowait((x * 32767).astype("<i2").tobytes())
 
+    def _open(self, c: MicChoice) -> sd.InputStream:
+        last = None
+        for ch in dict.fromkeys([1, c.channels, 2]):          # моно, ако не – стерео
+            for rate in dict.fromkeys([c.rate, 48000, 44100, 16000]):
+                try:
+                    st = sd.InputStream(samplerate=rate, channels=ch, dtype="int16",
+                                        blocksize=int(rate * BLOCK_MS / 1000),
+                                        device=c.device, callback=self._callback)
+                    self.resampler = Resampler(rate)
+                    log.info("Микрофон [%s]: %s – %d Hz, %d кан.", c.kind, c.label, rate, ch)
+                    return st
+                except Exception as e:  # noqa: BLE001
+                    last = e
+        raise RuntimeError(f"не може да се отвори {c.label}: {last}")
+
     async def mic_loop(self) -> None:
         while True:
             try:
-                dev = self._find_device()
-                with sd.InputStream(samplerate=CAPTURE_RATE, channels=1, dtype="int16",
-                                    blocksize=CAPTURE_RATE * BLOCK_MS // 1000,
-                                    device=dev, callback=self._callback):
-                    log.info("Микрофон: %s", sd.query_devices(dev, "input")["name"])
+                c = await asyncio.to_thread(self.selector.choose)
+                if c is None:
+                    raise RuntimeError("няма намерен микрофон")
+                with self._open(c):
+                    self.mic, self.mic_ok = c, True
                     self.last_block = time.monotonic()
-                    self.mic_ok = True
                     await self.broadcast(self.status())
-                    while time.monotonic() - self.last_block < 3:   # watchdog: USB изваден
+                    next_check = time.monotonic() + 2
+                    while time.monotonic() - self.last_block < 3:   # watchdog: изваден/замръзнал
                         await asyncio.sleep(0.5)
-                    log.warning("Няма звук от микрофона 3 сек – рестартирам")
+                        if time.monotonic() >= next_check:
+                            next_check = time.monotonic() + 2
+                            if await asyncio.to_thread(self.selector.changed, c):
+                                log.info("Промяна в микрофоните – превключвам")
+                                break
+                    else:
+                        log.warning("Няма звук от микрофона 3 сек – рестартирам")
+                await self.to_server({"type": "flush"})               # приключи започнатото изречение
+                continue
             except Exception as e:  # noqa: BLE001
-                log.error("Микрофон грешка: %s", e)
-            self.mic_ok = False
+                log.error("Микрофон: %s", e)
+            self.mic, self.mic_ok = None, False
             await self.broadcast(self.status())
-            await asyncio.sleep(3)
-            try:
-                sd._terminate(); sd._initialize()   # преоткриване на USB устройства
-            except Exception:  # noqa: BLE001
-                pass
+            await asyncio.sleep(2)
 
     # --------------------------------------------------------------- сървър
     async def server_loop(self) -> None:
