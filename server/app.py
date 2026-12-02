@@ -376,10 +376,11 @@ async def export_csv(station: str | None = None, deleted: bool = False):
     rows = ENG.store.export(station, deleted) if ENG.store else []
     buf = io.StringIO()
     w = csv.writer(buf, delimiter=";")
-    w.writerow(["№", "час", "работно място", "изделие", "позиция", "стойност см", "чух", "изтрит"])
+    w.writerow(["№", "час", "работно място", "изделие", "позиция", "стойност см", "чух", "състояние"])
     for r in rows:
+        state = "изтрит" if r["deleted"] else ("заменен" if r.get("replaced") else "")
         w.writerow([r["id"], r["ts"], r["station"], r["garment"], r["label"],
-                    str(r["value"]).replace(".", ","), r["text"], "да" if r["deleted"] else ""])
+                    str(r["value"]).replace(".", ","), r["text"], state])
     return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": "attachment; filename=measurements.csv"})
 

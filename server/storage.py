@@ -1,10 +1,10 @@
 """
 Записите на измерванията – SQLite, в реда на въвеждане.
 
-Всяка разпозната мярка е нов ред (нищо не се презаписва). „Изтрий“ маркира
-последния запис от текущото изделие като изтрит (deleted=1) – остава за справка,
-но не участва в стойностите и разликите. Текущата стойност за позиция = последният
-неизтрит запис за нея в текущото изделие.
+Всяка разпозната мярка е нов ред. Нова мярка за същата позиция ЗАМЕСТВА старата
+(replaced=1) – старата не се показва и не участва в разликите. „Изтрий“ маркира последния
+активен запис като изтрит (deleted=1) – позицията остава празна (НЕ се връща старата стойност).
+Заменените и изтритите редове остават в базата за справка.
 """
 from __future__ import annotations
 
@@ -52,6 +52,9 @@ class Storage:
             self.db = sqlite3.connect(p, check_same_thread=False, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        cols = {r["name"] for r in self.db.execute("PRAGMA table_info(entries)")}
+        if "replaced" not in cols:                      # миграция на стара база
+            self.db.execute("ALTER TABLE entries ADD COLUMN replaced INTEGER NOT NULL DEFAULT 0")
         self.path = p
         log.info("База с измервания: %s", p)
 
@@ -70,6 +73,9 @@ class Storage:
 
     # ----------------------------------------------------------------- записи
     def add(self, station: str, key: str, label: str, value: float, text: str) -> int:
+        # старата мярка за същата позиция в текущото изделие се заменя
+        self.db.execute("UPDATE entries SET replaced=1 WHERE station=? AND garment=? AND key=? "
+                        "AND deleted=0 AND replaced=0", (station, self.garment(station), key))
         cur = self.db.execute(
             "INSERT INTO entries(ts, station, garment, key, label, value, text) VALUES (?,?,?,?,?,?,?)",
             (_now(), station, self.garment(station), key, label, value, text))
@@ -77,7 +83,8 @@ class Storage:
 
     def delete_last(self, station: str) -> dict | None:
         row = self.db.execute(
-            "SELECT * FROM entries WHERE station=? AND garment=? AND deleted=0 ORDER BY id DESC LIMIT 1",
+            "SELECT * FROM entries WHERE station=? AND garment=? AND deleted=0 AND replaced=0 "
+            "ORDER BY id DESC LIMIT 1",
             (station, self.garment(station))).fetchone()
         if not row:
             return None
@@ -88,7 +95,7 @@ class Storage:
         g = self.garment(station) if garment is None else garment
         rows = self.db.execute(
             "SELECT id, ts, key, label, value, text FROM entries "
-            "WHERE station=? AND garment=? AND deleted=0 ORDER BY id", (station, g)).fetchall()
+            "WHERE station=? AND garment=? AND deleted=0 AND replaced=0 ORDER BY id", (station, g)).fetchall()
         return [dict(r) for r in rows]
 
     def current_values(self, station: str) -> dict[str, float]:
@@ -104,7 +111,7 @@ class Storage:
             q += " AND station=?"
             args.append(station)
         if not include_deleted:
-            q += " AND deleted=0"
+            q += " AND deleted=0 AND replaced=0"
         q += " ORDER BY id LIMIT ?"
         args.append(limit)
         return [dict(r) for r in self.db.execute(q, args).fetchall()]
