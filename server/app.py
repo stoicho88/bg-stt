@@ -449,4 +449,6 @@ async def ws_stt(ws: WebSocket):
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run(app, host=settings.host, port=settings.port, ws_max_size=2**20)
+    # Playwright (Chrome) засича с uvloop → в режим chrome стандартният asyncio
+    loop = "asyncio" if settings.asr_backend == "chrome" else "auto"
+    uvicorn.run(app, host=settings.host, port=settings.port, ws_max_size=2**20, loop=loop)
