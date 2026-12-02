@@ -1,0 +1,4 @@
+sounddevice>=0.4.6
+websockets>=13
+numpy
+# scipy – само ако CAPTURE_RATE е различен от 16000

@@ -1,0 +1,14 @@
+[Unit]
+Description=BG STT server (Parakeet)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=stt
+WorkingDirectory=/opt/bg-stt/server
+ExecStart=/opt/bg-stt/venv/bin/python app.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

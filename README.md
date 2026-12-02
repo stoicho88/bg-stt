@@ -1,0 +1,107 @@
+# BG STT – транскрипция на български в реално време (шивашки цех)
+
+```
+Raspberry Pi (Arch, kiosk)                                Сървър
+┌─────────────────────────────────────────┐             ┌──────────────────────────────┐
+│ USB слушалка ─► agent.py (sounddevice)  │──ws PCM────►│ app.py (FastAPI)             │
+│                    │  ▲                 │◄─JSON текст─│  Silero VAD → [DeepFilterNet]│
+│  ws://127.0.0.1:8765  │                 │             │  → Parakeet TDT 0.6B v3      │
+│                    ▼  │                 │             │  → corrections.json          │
+│ Kiosk браузър (stt-client.js)           │             └──────────────────────────────┘
+└─────────────────────────────────────────┘
+```
+
+Браузърът не пипа микрофона, затова не трябват HTTPS и разрешения. Звукът се записва
+от агента, а страницата получава само текста от `localhost`.
+
+## 1. Сървър
+
+```bash
+sudo useradd -r -m -d /opt/bg-stt stt
+sudo -u stt bash
+cd /opt/bg-stt && python -m venv venv && . venv/bin/activate
+pip install -r server/requirements.txt          # без GPU: onnx-asr[cpu,hub]
+cp server/.env.example server/.env              # редактирай
+python server/app.py                            # първо пускане сваля модела (~2.5 GB fp32 / ~0.7 GB int8)
+```
+
+Проверка: `curl http://СЪРВЪР:8000/health`
+
+Като услуга: `sudo cp deploy/bg-stt-server.service /etc/systemd/system/ && sudo systemctl enable --now bg-stt-server`
+
+**Без GPU:** `STT_DEVICE=cpu`, `ASR_QUANT=int8`. Междинните резултати (partial) натоварват
+процесора. При много едновременни Pi-та сложи `PARTIALS=0` или увеличи `PARTIAL_INTERVAL_S`.
+
+**Офлайн:** свали модела веднъж (`huggingface-cli download istupakov/parakeet-tdt-0.6b-v3-onnx --local-dir /opt/models/parakeet-v3`)
+и задай `ASR_MODEL_PATH`. Silero VAD също се сваля при първо пускане.
+
+**Шумопотискане:** `pip install torch torchaudio deepfilternet` и `DENOISE=1`. Сравни резултатите
+с `DENOISE=0` на реални записи, защото понякога изчистването влошава разпознаването.
+
+## 2. Raspberry Pi (Arch Linux ARM)
+
+```bash
+sudo pacman -S --needed python python-numpy portaudio pipewire pipewire-pulse wireplumber
+mkdir -p ~/bg-stt && cp -r pi-agent ~/bg-stt/
+cd ~/bg-stt && python -m venv --system-site-packages venv
+venv/bin/pip install sounddevice websockets
+cp pi-agent/.env.example pi-agent/.env          # STT_SERVER_URL, MODE, MIC_DEVICE
+venv/bin/python -c "import sounddevice; print(sounddevice.query_devices())"   # името на слушалката
+venv/bin/python pi-agent/agent.py               # тест
+```
+
+Като услуга в сесията на kiosk потребителя:
+```bash
+mkdir -p ~/.config/systemd/user && cp deploy/bg-stt-agent.service ~/.config/systemd/user/
+systemctl --user enable --now bg-stt-agent
+sudo loginctl enable-linger $USER
+```
+
+**Микрофон:** ако USB слушалката не е по подразбиране, задай я с `wpctl status` и
+`wpctl set-default ID` или в `MIC_DEVICE`. Ако устройството не поддържа 16 kHz през ALSA,
+задай `CAPTURE_RATE=48000` и инсталирай `python-scipy`.
+
+## 3. Фронтенд
+
+```html
+<script src="stt-client.js"></script>
+<script>
+  const stt = new SttClient({
+    onPartial: (t) => draft.textContent = t,
+    onFinal:   (t) => { draft.textContent = ""; addLine(t); },
+    onStatus:  (s) => showStatus(s),   // {server, mic, mode, sending}
+  });
+  // при MODE=ptt: stt.pttDown() / stt.pttUp()
+</script>
+```
+
+`frontend/demo.html` е готова тестова страница с индикатори, VU метър и PTT бутон (или Space).
+
+**Chromium и localhost:** новите версии на Chromium могат да блокират връзка от страница в
+LAN към `127.0.0.1` (Local Network Access). Ако WebSocket-ът не се свързва, сложи
+`deploy/chromium-local-network.json` в `/etc/chromium/policies/managed/` с адреса на твоето
+приложение.
+
+## 4. Настройка на място в цеха
+
+1. Пусни сървъра с `SAVE_AUDIO_DIR=...` и говори нормално на работното място.
+2. Ако шумът от машините пуска VAD сам: вдигни `VAD_THRESHOLD` (0.7, 0.8). Ако реже началото на
+   думите: увеличи `VAD_PAD_MS`. Ако разделя изречението на две: увеличи `VAD_MIN_SILENCE_MS`.
+3. При много шум или много хора наоколо: `MODE=ptt` (бутон на екрана или физически бутон).
+4. Грешно разпознати думи вписвай в `corrections.json`. Записаните WAV+TXT са и основа за
+   бъдещо дообучение на модела.
+
+## Протокол
+
+Агент → сървър: binary PCM int16 16 kHz mono; `{"type":"flush"}`, `{"type":"reset"}`.
+
+Сървър → агент → страница:
+`ready`, `speech {active, seg}`, `partial {seg, text}`, `final {seg, text, duration, latency}`, `error`.
+
+Агентът добавя `status` и `level`. Страницата може да праща `ptt`, `mute`, `unmute`, `flush`.
+
+## Тест без модел
+
+```bash
+ASR_BACKEND=dummy VAD_BACKEND=energy python server/app.py
+```
