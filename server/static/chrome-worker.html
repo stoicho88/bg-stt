@@ -52,7 +52,9 @@ function pushPcm(buf) {
 
 // ------------------------------------------------------------- разпознаване
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-let rec = null, want = true, restarting = false;
+let rec = null, want = true;
+let usePhrases = LOCAL && PHRASES.length > 0;   // облачният режим не приема подсказки
+let errors = 0, lastError = "";
 
 async function prepare() {
   if (!SR) { send({ type: "error", error: "no-speech-recognition", fatal: true }); return false; }
@@ -80,10 +82,11 @@ function makeRec() {
   r.interimResults = true;
   r.maxAlternatives = 1;
   if ("processLocally" in r) r.processLocally = LOCAL;
-  if (PHRASES.length && "phrases" in r && window.SpeechRecognitionPhrase) {
+  if (usePhrases && "phrases" in r && window.SpeechRecognitionPhrase) {
     try { r.phrases = PHRASES.map((p) => new SpeechRecognitionPhrase(p, BOOST)); } catch (e) { log("phrases:", e); }
   }
   r.onresult = (ev) => {
+    errors = 0;
     let interim = "";
     for (let i = ev.resultIndex; i < ev.results.length; i++) {
       const res = ev.results[i];
@@ -96,10 +99,18 @@ function makeRec() {
   r.onspeechend = () => send({ type: "speech", active: false });
   r.onerror = (e) => {
     if (e.error === "no-speech" || e.error === "aborted") return;
+    if (e.error === "phrases-not-supported") {        // изключваме подсказките и продължаваме
+      usePhrases = false;
+      send({ type: "status", status: "phrases off" });
+      return;
+    }
+    errors++;
     log("грешка:", e.error);
-    send({ type: "error", error: e.error });
+    if (e.error !== lastError || errors % 20 === 1) send({ type: "error", error: e.error });   // без спам
+    lastError = e.error;
   };
-  r.onend = () => { if (want) setTimeout(start, 50); };
+  // рестарт: веднага при нормален край, с нарастваща пауза при повтарящи се грешки (до 10 сек)
+  r.onend = () => { if (want) setTimeout(start, errors ? Math.min(10000, 250 * 2 ** Math.min(errors, 6)) : 50); };
   return r;
 }
 
@@ -107,7 +118,7 @@ function start() {
   try {
     rec = makeRec();
     rec.start(track);
-    send({ type: "status", status: "listening" });
+    if (!errors) send({ type: "status", status: "listening" });
   } catch (e) {
     log("start:", e);
     setTimeout(start, 1000);
