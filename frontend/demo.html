@@ -140,7 +140,7 @@
       }
       for (const d of st.diffs) {
         const td = $("d_" + d.id);
-        if (td) td.textContent = d.text ?? "—";
+        if (td) td.textContent = d.text != null ? d.text : "—";
       }
       const ol = $("entries");
       ol.replaceChildren(...(st.entries || []).slice().reverse().map((e) => {
@@ -216,7 +216,7 @@
     try {
       const ok = SR.install
         ? await SR.install({ langs: [LANG], processLocally: true })
-        : await SR.installOnDevice?.(LANG);
+        : (SR.installOnDevice ? await SR.installOnDevice(LANG) : false);
       $("chromeInfo").textContent = ok ? "Пакетът е инсталиран." : "Инсталацията не успя.";
     } catch (e) {
       $("chromeInfo").textContent = "Грешка при инсталация: " + e.message;
@@ -268,7 +268,7 @@
     r.onend = () => {
       running = false;
       $("cPartial").textContent = "";
-      if (wantRunning) setTimeout(() => { try { rec.start(); } catch {} }, 200); // Chrome спира сам след време
+      if (wantRunning) setTimeout(() => { try { rec.start(); } catch (e) {} }, 200); // Chrome спира сам след време
       setChromeUi();
     };
     return r;
@@ -285,7 +285,7 @@
 
   function stopChrome() {
     wantRunning = false;
-    if (rec) try { rec.stop(); } catch {}
+    if (rec) try { rec.stop(); } catch (e) {}
     setChromeUi();
   }
 

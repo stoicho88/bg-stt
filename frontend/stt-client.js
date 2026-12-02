@@ -30,25 +30,30 @@
       this.ws = ws;
       ws.onopen = () => { this.connected = true; this._retry = 500; };
       ws.onmessage = (e) => {
-        let m; try { m = JSON.parse(e.data); } catch { return; }
+        let m; try { m = JSON.parse(e.data); } catch (err) { return; }
         switch (m.type) {
-          case "partial": this.h.onPartial?.(m.text, m.seg); break;
-          case "final":   this.h.onFinal?.(m.text, m.seg, m); break;
-          case "speech":  this.h.onSpeech?.(m.active, m.seg); break;
-          case "status":  this.h.onStatus?.(m); break;
-          case "level":   this.h.onLevel?.(m.rms); break;
-          case "command": this.h.onCommand?.(m); break;
-          case "measurements": this.h.onMeasurements?.(m); break;
-          case "error":   this.h.onError?.(m.message); break;
+          case "partial": this._call('onPartial', m.text, m.seg); break;
+          case "final":   this._call('onFinal', m.text, m.seg, m); break;
+          case "speech":  this._call('onSpeech', m.active, m.seg); break;
+          case "status":  this._call('onStatus', m); break;
+          case "level":   this._call('onLevel', m.rms); break;
+          case "command": this._call('onCommand', m); break;
+          case "measurements": this._call('onMeasurements', m); break;
+          case "error":   this._call('onError', m.message); break;
         }
       };
       ws.onclose = () => {
         this.connected = false;
-        this.h.onStatus?.({ server: "disconnected", mic: "error", agent: "disconnected", sending: false });
+        this._call('onStatus', { server: "disconnected", mic: "error", agent: "disconnected", sending: false });
         setTimeout(() => this._connect(), this._retry);
         this._retry = Math.min(this._retry * 2, 5000);
       };
       ws.onerror = () => ws.close();
+    }
+
+    _call(name) {                       // без ?. – работи и на стари браузъри (Chromium < 80)
+      const fn = this.h[name];
+      if (typeof fn === "function") fn.apply(null, Array.prototype.slice.call(arguments, 1));
     }
 
     _send(obj) { if (this.connected) this.ws.send(JSON.stringify(obj)); }
