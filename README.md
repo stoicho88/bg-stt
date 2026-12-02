@@ -27,7 +27,6 @@ python server/app.py                            # първо пускане св
 
 Проверка: `curl http://СЪРВЪР:8000/health`
 
-Като услуга: `sudo cp deploy/bg-stt-server.service /etc/systemd/system/ && sudo systemctl enable --now bg-stt-server`
 
 **Без GPU:** `STT_DEVICE=cpu`, `ASR_QUANT=int8`. Междинните резултати (partial) натоварват
 процесора. При много едновременни Pi-та сложи `PARTIALS=0` или увеличи `PARTIAL_INTERVAL_S`.
@@ -38,7 +37,55 @@ python server/app.py                            # първо пускане св
 **Шумопотискане:** `pip install torch torchaudio deepfilternet` и `DENOISE=1`. Сравни резултатите
 с `DENOISE=0` на реални записи, защото понякога изчистването влошава разпознаването.
 
+### Сървърът като услуга (daemon)
+
+```bash
+sudo ./deploy/server-service.sh install            # като root; или --user ИМЕ
+./deploy/server-service.sh status | logs | restart
+sudo ./deploy/server-service.sh uninstall
+```
+Скриптът ползва `venv` на проекта и папката, в която е. Нищо не се копира. Тръгва при
+стартиране на машината и се рестартира сам при срив.
+
 ## 2. Raspberry Pi (Arch Linux ARM)
+
+### Без интернет на Pi-то (препоръчително)
+
+На машина с интернет (напр. твоят Ubuntu) се сваля всичко за агента в един архив:
+```bash
+cd pi-agent/offline
+./download.sh            # системните пакети на Arch ARM + Python пакетите за Pi (ARM64)
+```
+Скриптът:
+- чете хранилищата на Arch Linux ARM без pacman и сваля `python`, `portaudio`, `libpulse`,
+  `espeak-ng` и `alsa-utils` с всички зависимости, като пропуска базовите библиотеки, които
+  всяко Arch има. С `ARCH_FULL=1` ги включва и тях;
+- сваля Python пакетите (`numpy`, `sounddevice`, `websockets`) за **същата версия на Python**,
+  която е в Arch;
+- прави `bg-stt-agent-offline.tar.gz` с агента, пакетите и инсталатора.
+
+За 32-битово Pi: `ARCH_REPO=armv7h ./download.sh`.
+
+На Pi-то (без интернет):
+```bash
+tar xzf bg-stt-agent-offline.tar.gz && cd bg-stt-agent
+./offline/install.sh               # системни пакети (само липсващите/по-старите) + venv
+nano .env                          # STT_SERVER_URL=ws://IP_НА_СЪРВЪРА:8000/ws/stt
+./deploy/agent-service.sh install  # услуга (като влезлия потребител – kiosk)
+```
+
+### Агентът като услуга (daemon)
+
+```bash
+./deploy/agent-service.sh install                  # като текущия потребител (kiosk), без sudo
+sudo ./deploy/agent-service.sh install --user kiosk   # от root, за друг потребител
+sudo ./deploy/agent-service.sh install --root      # като root (само при чист ALSA)
+./deploy/agent-service.sh status | logs | restart | uninstall
+```
+Агентът трябва да е в звуковата сесия (PipeWire/PulseAudio) на влезлия потребител, затова по
+подразбиране върви като него. Скриптът включва `loginctl enable-linger`, за да тръгва и без вход.
+
+### С интернет на Pi-то
 
 ```bash
 sudo pacman -S --needed python python-numpy portaudio pipewire pipewire-pulse wireplumber
@@ -50,12 +97,6 @@ venv/bin/python -c "import sounddevice; print(sounddevice.query_devices())"   # 
 venv/bin/python pi-agent/agent.py               # тест
 ```
 
-Като услуга в сесията на kiosk потребителя:
-```bash
-mkdir -p ~/.config/systemd/user && cp deploy/bg-stt-agent.service ~/.config/systemd/user/
-systemctl --user enable --now bg-stt-agent
-sudo loginctl enable-linger $USER
-```
 
 **Микрофон (автоматично):** агентът сам избира микрофона по `MIC_PRIORITY`
 (по подразбиране USB → 3.5mm жак → вграден) и превключва до ~2 сек след включване или изваждане.

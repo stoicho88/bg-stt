@@ -8,3 +8,6 @@ segments/
 server/data/
 *.db
 server/vendor/
+pi-agent/offline/wheels/
+pi-agent/offline/pkgs/
+pi-agent/offline/*.tar.gz
