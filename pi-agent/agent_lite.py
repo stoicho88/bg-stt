@@ -2,8 +2,8 @@
 Лек агент – САМО стандартната библиотека на Python (3.7+), без numpy/sounddevice/websockets.
 За стари устройства (напр. Arch ARM от 2019 г. с Python 3.7) – не се инсталира нищо.
 
-Звук:  запис през `parec` (PulseAudio) или `arecord` (ALSA), 16 kHz моно;
-       сигнали в слушалката през `paplay` или `aplay`.
+Звук:  запис през `parec` (PulseAudio), `arecord` или директно през libasound (ALSA, ctypes),
+       16 kHz моно; сигнали през `paplay`, `aplay` или директно през libasound.
 Протоколът към сървъра и към страницата е същият като на agent.py:
   ws://127.0.0.1:8765  ← страницата (status, level, partial, final, command, measurements…)
   ws://СЪРВЪР:8000/ws/stt?station=…  → сървъра
@@ -41,6 +41,7 @@ except ImportError:                                   # 3.13+
 
 sys.path.insert(0, str(Path(__file__).parent))
 from pulse_select import pulse_available, pulse_choose, pulse_set_default_sink  # noqa: E402
+import alsa_ctypes  # noqa: E402
 
 # ------------------------------------------------------------------ настройки
 try:
@@ -295,15 +296,30 @@ class Feedback:
             "next": tone(740, 300, v),
         }
         self.busy = False
-        log.info("Обратна връзка: %s (%s)", FEEDBACK, self.player[0] if self.player else "няма плейър")
+        self.alsa_out = None          # задава се от агента, когато записът е през ALSA
+        if not self.player and alsa_ctypes.available():
+            self.alsa_out = "default"
+        log.info("Обратна връзка: %s (%s)", FEEDBACK,
+                 self.player[0] if self.player else ("ALSA" if self.alsa_out else "няма плейър"))
+
+    def _alsa_play(self, data):
+        pcm = alsa_ctypes.AlsaPCM(self.alsa_out, capture=False)
+        try:
+            pcm.write(data)
+        finally:
+            pcm.close()
 
     def play(self, name):
-        if FEEDBACK == "off" or not self.player or self.busy:
+        if FEEDBACK == "off" or self.busy or not (self.player or self.alsa_out):
             return
         self.busy = True
 
         async def run():
             try:
+                if not self.player:
+                    await asyncio.get_running_loop().run_in_executor(
+                        None, self._alsa_play, self.sounds[name] + silence(50))
+                    return
                 p = await asyncio.create_subprocess_exec(*self.player, stdin=subprocess.PIPE,
                                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 await p.communicate(self.sounds[name] + silence(50))
@@ -340,7 +356,8 @@ class Agent:
         self.muted = False
         self.ptt = False
         self.fb = Feedback()
-        self.use_pulse = pulse_available()
+        self.use_pulse = pulse_available() and bool(
+            shutil.which("parec") or shutil.which("parecord") or shutil.which("pacat"))
         self.rec_proc = None
         self.last_level = 0.0
 
@@ -383,35 +400,64 @@ class Agent:
             dev = ["-D", MIC_DEVICE] if MIC_DEVICE else []
             return (["arecord", "-q", "-f", "S16_LE", "-r", "16000", "-c", "1", "-t", "raw"] + dev,
                     MIC_DEVICE or "ALSA по подразбиране", "other", "alsa:" + MIC_DEVICE)
-        raise RuntimeError("няма нито PulseAudio (parec), нито ALSA (arecord)")
+        if alsa_ctypes.available():
+            c = alsa_ctypes.choose(MIC_DEVICE)
+            if c is None:
+                raise RuntimeError("ALSA не вижда карта с микрофон (/proc/asound/cards)")
+            dev_in, dev_out, label, kind = c
+            return ("alsa", dev_in, dev_out), label, kind, "alsa-lib:" + dev_in
+        raise RuntimeError("няма PulseAudio (parec), arecord, нито libasound")
 
     async def mic_loop(self):
         while True:
             try:
                 cmd, label, kind, key = self._recorder()
-                self.rec_proc = await asyncio.create_subprocess_exec(
-                    *cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                loop = asyncio.get_running_loop()
+                alsa_pcm = None
+                if cmd[0] == "alsa":
+                    alsa_pcm = await loop.run_in_executor(None, lambda: alsa_ctypes.AlsaPCM(cmd[1], capture=True))
+                    self.fb.alsa_out = cmd[2] if not self.fb.player else None
+                    snap = alsa_ctypes.snapshot()
+                    label = label + " – ALSA"
+                else:
+                    self.rec_proc = await asyncio.create_subprocess_exec(
+                        *cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
                 self.mic_ok, self.mic_name, self.mic_kind = True, label, kind
                 log.info("Микрофон [%s]: %s", kind, label)
                 await self.broadcast(self.status())
                 next_check = time.monotonic() + 2
-                while True:
-                    try:
-                        pcm = await asyncio.wait_for(self.rec_proc.stdout.readexactly(CHUNK), 3)
-                    except asyncio.TimeoutError:
-                        log.warning("Няма звук от микрофона 3 сек – рестартирам")
-                        break
-                    except asyncio.IncompleteReadError:
-                        err = (await self.rec_proc.stderr.read()).decode(errors="replace").strip()
-                        log.warning("Записът спря: %s", err or "процесът приключи")
-                        break
-                    self._on_pcm(gain(pcm, GAIN))
-                    if self.use_pulse and time.monotonic() >= next_check:
-                        next_check = time.monotonic() + 2
-                        c = await asyncio.get_running_loop().run_in_executor(None, pulse_choose, MIC_DEVICE)
-                        if c is None or c["key"] != key:
-                            log.info("Промяна в микрофоните – превключвам")
+                try:
+                    while True:
+                        try:
+                            if alsa_pcm is not None:
+                                pcm = await asyncio.wait_for(loop.run_in_executor(None, alsa_pcm.read, CHUNK // 2), 3)
+                            else:
+                                pcm = await asyncio.wait_for(self.rec_proc.stdout.readexactly(CHUNK), 3)
+                        except asyncio.TimeoutError:
+                            log.warning("Няма звук от микрофона 3 сек – рестартирам")
                             break
+                        except asyncio.IncompleteReadError:
+                            err = (await self.rec_proc.stderr.read()).decode(errors="replace").strip()
+                            log.warning("Записът спря: %s", err or "процесът приключи")
+                            break
+                        except alsa_ctypes.AlsaError as e:
+                            log.warning("Записът спря: %s", e)
+                            break
+                        self._on_pcm(gain(pcm, GAIN))
+                        if time.monotonic() >= next_check:
+                            next_check = time.monotonic() + 2
+                            if alsa_pcm is not None:
+                                if alsa_ctypes.snapshot() != snap:          # USB включен/изваден
+                                    log.info("Промяна в звуковите карти – превключвам")
+                                    break
+                            elif self.use_pulse:
+                                c = await loop.run_in_executor(None, pulse_choose, MIC_DEVICE)
+                                if c is None or c["key"] != key:
+                                    log.info("Промяна в микрофоните – превключвам")
+                                    break
+                finally:
+                    if alsa_pcm is not None:
+                        alsa_pcm.close()
                 await self.to_server({"type": "flush"})
             except Exception as e:  # noqa: BLE001
                 log.error("Микрофон: %s", e)
@@ -544,7 +590,7 @@ class Agent:
             ws_impl = "вградена реализация"
         log.info("Лек агент (Python %s, %s) – локален WebSocket ws://%s:%s, режим %s, звук: %s",
                  sys.version.split()[0], ws_impl, LOCAL_HOST, LOCAL_PORT, MODE,
-                 "PulseAudio" if self.use_pulse else "ALSA")
+                 "PulseAudio" if self.use_pulse else ("arecord" if shutil.which("arecord") else "ALSA (libasound)"))
         try:
             await asyncio.gather(self.mic_loop(), self.server_loop())
         finally:

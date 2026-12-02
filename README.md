@@ -83,7 +83,7 @@ nano .env                          # STT_SERVER_URL=ws://IP_НА_СЪРВЪРА:
 За устройства със стара система (напр. Arch ARM от 2019 г.: Python 3.7, pacman 5.1, който не
 отваря днешните `.zst` пакети) има **лек агент**. Ползва само стандартната библиотека на
 Python, без numpy, sounddevice и websockets:
-- запис през `parec` (PulseAudio) или `arecord` (ALSA), директно 16 kHz моно;
+- запис през `parec` (PulseAudio), `arecord` или **директно през libasound (ALSA, ctypes)** – без никакви програми; USB картата е с предимство;
 - сигнали през `paplay` / `aplay`;
 - WebSocket: библиотеката `websockets`, ако е инсталирана (напр. 11.0.3), иначе вградена реализация;
 - избор на микрофон (USB > жак) и превключване – през `pactl`;
