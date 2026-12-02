@@ -6,6 +6,9 @@ BG STT сървър – стрийминг транскрипция на бъл�
     binary : PCM int16 little-endian, 16 kHz, mono (произволни парчета, напр. 100 ms)
     text   : {"type": "flush"}  – приключи текущия сегмент веднага (напр. пуснат PTT бутон)
              {"type": "reset"}  – изхвърли текущия сегмент без резултат
+             {"type": "state"}  – изпрати текущото изделие (measurements, event "init")
+             {"type": "next"}   – ново изделие (само ако текущото има записи)
+             {"type": "delete"} – изтрий последния запис (като гласовото „изтрий“)
   сървър → клиент
     {"type": "ready"}
   Двигатели (ASR_BACKEND): parakeet (локален модел + Silero VAD) | chrome (Google Chrome Web Speech) | dummy
@@ -317,6 +320,18 @@ class Session:
 
     async def on_control(self, msg: dict) -> None:
         t = msg.get("type")
+        # управление на изделието от страницата (диалогът) – работи и с двата двигателя
+        if t in ("state", "next", "delete") and ENG.store is not None:
+            if t == "state":
+                await self.send(self.state("init"))
+            elif t == "next":
+                g = ENG.store.next_garment(self.station, only_if_used=True)
+                log.info("[%s] изделие №%d (от страницата)", self.station, g)
+                await self.send(self.state("next"))
+            else:
+                row = ENG.store.delete_last(self.station)
+                await self.send(self.state("delete" if row else "delete_empty", row["key"] if row else None))
+            return
         if ENG.chrome is not None:
             if t == "flush":
                 await ENG.chrome.flush(self)

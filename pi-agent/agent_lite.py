@@ -553,6 +553,7 @@ class Agent:
         self.clients.add(ws)
         try:
             await ws.send(json.dumps(self.status(), ensure_ascii=False))
+            await self.to_server({"type": "state"})      # страницата веднага получава текущото изделие
             while True:
                 raw = await ws.recv()
                 try:
@@ -573,8 +574,8 @@ class Agent:
                     await self.to_server({"type": "flush"})
                 elif t == "unmute":
                     self.muted = False
-                elif t == "flush":
-                    await self.to_server({"type": "flush"})
+                elif t in ("flush", "state", "next", "delete"):
+                    await self.to_server({"type": t})
                 await self.broadcast(self.status())
         except WSClosed:
             pass

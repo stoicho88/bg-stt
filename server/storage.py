@@ -66,7 +66,10 @@ class Storage:
         self.db.execute("INSERT INTO stations(station, garment) VALUES (?, 1)", (station,))
         return 1
 
-    def next_garment(self, station: str) -> int:
+    def next_garment(self, station: str, only_if_used: bool = False) -> int:
+        """Ново изделие. only_if_used=True → само ако текущото има записи (без празни изделия)."""
+        if only_if_used and not self.entries(station):
+            return self.garment(station)
         g = self.garment(station) + 1
         self.db.execute("UPDATE stations SET garment=? WHERE station=?", (g, station))
         return g

@@ -196,6 +196,7 @@ class Agent:
     async def local_handler(self, ws) -> None:
         self.clients.add(ws)
         await ws.send(json.dumps(self.status()))
+        await self.to_server({"type": "state"})          # страницата веднага получава текущото изделие
         try:
             async for raw in ws:
                 try:
@@ -216,8 +217,8 @@ class Agent:
                     await self.to_server({"type": "flush"})
                 elif t == "unmute":
                     self.muted = False
-                elif t == "flush":
-                    await self.to_server({"type": "flush"})
+                elif t in ("flush", "state", "next", "delete"):
+                    await self.to_server({"type": t})
                 await self.broadcast(self.status())
         finally:
             self.clients.discard(ws)

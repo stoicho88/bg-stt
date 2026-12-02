@@ -13,6 +13,8 @@
  *   });
  *   stt.pttDown(); stt.pttUp();          // при MODE=ptt
  *   stt.mute(); stt.unmute(); stt.flush();
+ *   stt.next();   // ново изделие – напр. при отваряне на диалога
+ *   stt.state();  // само покажи текущото изделие
  */
 (function (global) {
   class SttClient {
@@ -62,6 +64,9 @@
     mute()    { this._send({ type: "mute" }); }
     unmute()  { this._send({ type: "unmute" }); }
     flush()   { this._send({ type: "flush" }); }
+    state()   { this._send({ type: "state" }); }   // текущото изделие
+    next()    { this._send({ type: "next" }); }    // ново изделие (ако текущото има записи)
+    del()     { this._send({ type: "delete" }); }  // изтрий последния запис
   }
   global.SttClient = SttClient;
 })(typeof window !== "undefined" ? window : globalThis);
