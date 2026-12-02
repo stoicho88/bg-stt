@@ -72,7 +72,11 @@ async def main():
     page = await ctx.new_page()
     await page.goto(url)
     r = await page.evaluate("check()")
-    print("4. Версия:", r["ua"].split("Chrome/")[-1].split(" ")[0], "| сигурна страница:", r["secure"],
+    ver = r["ua"].split("Chrome/")[-1].split(" ")[0]
+    if int(ver.split(".")[0]) < 139:
+        print(f"   ⚠ Chrome {ver} е стар: локално разпознаване има от 139, звук от поток – от ~135. "
+              "Обнови го или пусни: python install_chrome.py")
+    print("4. Версия:", ver, "| сигурна страница:", r["secure"],
           "| SpeechRecognition:", r["api"], "| phrases:", r["phrases"])
     print("5. Български локално:", r.get("local"), "| локално или облак:", r.get("any"))
     if r.get("local") in ("downloadable", "downloading"):

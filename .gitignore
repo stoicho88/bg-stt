@@ -7,3 +7,4 @@ segments/
 *.wav
 server/data/
 *.db
+server/vendor/
