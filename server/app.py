@@ -11,8 +11,12 @@ BG STT сървър – стрийминг транскрипция на бъл�
     {"type": "speech",  "active": true|false, "seg": N}
     {"type": "partial", "seg": N, "text": "..."}
     {"type": "final",   "seg": N, "text": "...", "duration": 2.1, "latency": 0.18, "command": id|null}
-    {"type": "command", "seg": N, "id": "sako_gore_lyavo"|null, "label": "Сако горе ляво",
-                        "score": 0.92, "text": "...", "slots": {...}}   (id=null → не е команда)
+    {"type": "command", "seg": N, "id": "sako_gore"|"undo"|null, "label": "Сако горе – 12,5 см",
+                        "value": 12.5, "unit": "см", "score": 0.92, "text": "...", "slots": {...},
+                        "reason": ""}   (id=null → не е валидна команда, причината е в reason)
+    {"type": "measurements", "garment": 1, "event": "init|set|undo|next", "key": "sako_gore",
+     "values": {"sako_gore": {"label": "Сако горе", "value": 12.5}, ...},
+     "diffs": [{"id": "gore", "label": "...", "value": 1.5, "text": "+1,5 см"}, ...], "complete": false}
     {"type": "error",   "message": "..."}
 """
 from __future__ import annotations
@@ -154,6 +158,9 @@ class Session:
         self.partial_busy = False
         self.last_partial = 0.0
         self.finals: asyncio.Queue = asyncio.Queue()
+        self.values: dict[str, float] = {}           # измервания на текущото изделие
+        self.history: list[tuple[str, float | None]] = []
+        self.garment = 1
         self.worker = asyncio.create_task(self._final_worker())
 
     async def send(self, obj: dict) -> None:
@@ -176,11 +183,43 @@ class Session:
                                  "command": cmd.id if cmd else None})
                 if cmd is not None:
                     await self.send({"type": "command", "seg": seg_id, **cmd.as_dict()})
-                log.info("[%s] %r → %s (%.2f) %.0f ms", self.peer, text,
-                         cmd.id if cmd and cmd.id else "—", cmd.score if cmd else 0, latency * 1000)
+                    await self._apply(cmd)
+                log.info("[%s] %r → %s %s(%.2f) %.0f ms", self.peer, text,
+                         cmd.id if cmd and cmd.id else "—",
+                         f"{cmd.label} " if cmd and cmd.id else (f"[{cmd.reason}] " if cmd else ""),
+                         cmd.score if cmd else 0, latency * 1000)
             except Exception as e:  # noqa: BLE001
                 log.exception("ASR грешка")
                 await self.send({"type": "error", "message": str(e)})
+
+    # ---- измервания на изделието: задаване, отмяна, следващо
+    async def _apply(self, cmd) -> None:
+        if not cmd.id:
+            return
+        if cmd.id == "undo":
+            if not self.history:
+                return
+            key, prev = self.history.pop()
+            if prev is None:
+                self.values.pop(key, None)
+            else:
+                self.values[key] = prev
+            event = "undo"
+        elif cmd.id == "next":
+            self.values, self.history = {}, []
+            self.garment += 1
+            key, event = None, "next"
+        elif cmd.value is not None:
+            key, event = cmd.id, "set"
+            self.history.append((key, self.values.get(key)))
+            self.values[key] = cmd.value
+        else:
+            return
+        state = ENG.commands.state(self.values, self.garment, event, key)
+        await self.send(state)
+        if event == "set" and any(d["value"] is not None for d in state["diffs"]):
+            log.info("[%s] изделие %d: %s", self.peer, self.garment,
+                     ", ".join(f"{d['id']}={d['text']}" for d in state["diffs"] if d["text"]))
 
     def _finalize(self, audio: np.ndarray | None, seg_id: int) -> None:
         self.closed_upto = max(self.closed_upto, seg_id)
@@ -261,6 +300,8 @@ async def ws_stt(ws: WebSocket):
     s = Session(ws, peer)
     log.info("Връзка от %s", peer)
     await s.send({"type": "ready"})
+    if ENG.commands.enabled:
+        await s.send(ENG.commands.state(s.values, s.garment, "init", None))
     try:
         while True:
             msg = await ws.receive()

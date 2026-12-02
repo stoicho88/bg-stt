@@ -7,7 +7,9 @@
  *     onSpeech:  (active) => {},         // човекът говори / спря
  *     onStatus:  (status) => {},         // {server, mic, mode, sending}
  *     onLevel:   (rms) => {},            // ниво на микрофона 0..1
- *     onCommand: (cmd) => {},            // {id, label, score, text}; id=null → не е команда
+ *     onCommand: (cmd) => {},            // {id, label, value, unit, score, text, reason}
+ *                                        // id=null → невалидна (виж reason); id="undo"/"next"
+ *     onMeasurements: (st) => {},        // {garment, values, diffs:[{label, value, text}], complete}
  *   });
  *   stt.pttDown(); stt.pttUp();          // при MODE=ptt
  *   stt.mute(); stt.unmute(); stt.flush();
@@ -36,6 +38,7 @@
           case "status":  this.h.onStatus?.(m); break;
           case "level":   this.h.onLevel?.(m.rms); break;
           case "command": this.h.onCommand?.(m); break;
+          case "measurements": this.h.onMeasurements?.(m); break;
           case "error":   this.h.onError?.(m.message); break;
         }
       };

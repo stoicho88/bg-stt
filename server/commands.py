@@ -1,19 +1,16 @@
 """
-Свеждане на разпознатия текст до команда.
+Свеждане на разпознатия текст до команда + стойност.
 
-Всяка команда е комбинация от „слотове“ (изделие + вертикала + страна).
-За всеки слот се търси най-близката дума в текста по Levenshtein, затова:
-  - редът на думите няма значение („горе ляво сако“ = „сако горе ляво“),
-  - формите се покриват от вариантите („горния“, „отгоре“, „вляво“, „лявото“…),
-  - грешки в разпознаването се прощават („подплтата“, „дяснo“).
-Латиница (напр. „sako gore dqsno“) се транслитерира преди сравнението.
+Пример: „сакото горе дванайсет и половина“ → sako_gore, 12.5 см
 
-commands.json:
-{
-  "threshold": 0.72,                 # минимално сходство за всеки слот (0..1)
-  "slots": { "<слот>": { "<стойност>": ["вариант", ...] } },
-  "commands": [ {"id": "...", "label": "...", "slots": {"<слот>": "<стойност>"}} ]
-}
+Команда = комбинация от „слотове“ (изделие + позиция). За всеки слот се търси
+най-близката дума в текста по Levenshtein, затова:
+  - редът на думите няма значение,
+  - формите се покриват от вариантите („горния“, „отгоре“…),
+  - грешките в разпознаването се прощават („подплтата“).
+Числото се разчита от цифри („12,5“) или думи („дванайсет и половина“,
+„дванайсет цяло пет“, „дванайсет и пет“, „двайсет и пет“, „12 сантиметра и 5 милиметра“).
+Латиница (напр. „sako gore dvanaiset“) се транслитерира преди сравнението.
 """
 from __future__ import annotations
 
@@ -25,6 +22,7 @@ from pathlib import Path
 
 log = logging.getLogger("commands")
 
+# ------------------------------------------------------------------ текст
 _LAT = [("sht", "щ"), ("sh", "ш"), ("ch", "ч"), ("zh", "ж"), ("ts", "ц"), ("yu", "ю"), ("ya", "я"),
         ("a", "а"), ("b", "б"), ("v", "в"), ("w", "в"), ("g", "г"), ("d", "д"), ("e", "е"), ("z", "з"),
         ("i", "и"), ("y", "й"), ("j", "й"), ("k", "к"), ("l", "л"), ("m", "м"), ("n", "н"), ("o", "о"),
@@ -46,9 +44,9 @@ def translit(text: str) -> str:
     return "".join(out)
 
 
-def normalize(text: str) -> list[str]:
+def tokenize(text: str) -> list[str]:
     t = translit(text).replace("ё", "е").replace("ѝ", "и")
-    return re.findall(r"[а-яa-z0-9]+", t)
+    return re.findall(r"\d+(?:[.,]\d+)?|[а-я]+", t)
 
 
 def levenshtein(a: str, b: str) -> int:
@@ -71,6 +69,139 @@ def similarity(a: str, b: str) -> float:
     return 1.0 - levenshtein(a, b) / max(len(a), len(b))
 
 
+# ------------------------------------------------------------------ числа
+def _forms(*pairs) -> dict[str, tuple[str, float]]:
+    d = {}
+    for kind, value, words in pairs:
+        for w in words.split():
+            d[w] = (kind, value)
+    return d
+
+
+_NUM = _forms(
+    ("unit", 0, "нула"), ("unit", 1, "един една едно"), ("unit", 2, "два две"), ("unit", 3, "три"),
+    ("unit", 4, "четири"), ("unit", 5, "пет"), ("unit", 6, "шест"), ("unit", 7, "седем"),
+    ("unit", 8, "осем"), ("unit", 9, "девет"),
+    ("teen", 10, "десет"), ("teen", 11, "единайсет единадесет единайсе"),
+    ("teen", 12, "дванайсет дванадесет дванайсе"), ("teen", 13, "тринайсет тринадесет тринайсе"),
+    ("teen", 14, "четиринайсет четиринадесет четиринайсе"), ("teen", 15, "петнайсет петнадесет петнайсе"),
+    ("teen", 16, "шестнайсет шестнадесет шестнайсе"), ("teen", 17, "седемнайсет седемнадесет седемнайсе"),
+    ("teen", 18, "осемнайсет осемнадесет осемнайсе"), ("teen", 19, "деветнайсет деветнадесет деветнайсе"),
+    ("tens", 20, "двайсет двадесет двайсе"), ("tens", 30, "трийсет тридесет трийсе"),
+    ("tens", 40, "четирийсет четиридесет четирийсе"), ("tens", 50, "петдесет педесет"),
+    ("tens", 60, "шейсет шестдесет"), ("tens", 70, "седемдесет"), ("tens", 80, "осемдесет"),
+    ("tens", 90, "деветдесет"), ("hund", 100, "сто"),
+    ("half", 0.5, "половина половинка"), ("dec", 0, "цяло цяла цели запетая точка"),
+    ("cm", 0, "сантиметра сантиметър сантиметри сантима сантим см"),
+    ("mm", 0, "милиметра милиметър милиметри мм"),
+)
+_NUM_LONG = [w for w in _NUM if len(w) >= 5]
+
+
+def _cls(tok: str) -> tuple[str, float] | None:
+    if re.fullmatch(r"\d+(?:[.,]\d+)?", tok):
+        return ("digit", float(tok.replace(",", ".")))
+    if tok in _NUM:
+        return _NUM[tok]
+    if len(tok) >= 5:                         # кратките думи (две, три, пет) – само точно
+        best = max(_NUM_LONG, key=lambda w: similarity(tok, w))
+        if similarity(tok, best) >= 0.8:
+            return _NUM[best]
+    return None
+
+
+def _kind(toks, j) -> str | None:
+    c = _cls(toks[j]) if j < len(toks) else None
+    if c and c[0] == "digit" and c[1] < 10 and float(c[1]).is_integer():
+        return "unit"                         # „12 и 5“ – самостоятелна цифра като единици
+    return c[0] if c else None
+
+
+def _value(toks, j) -> float:
+    return _cls(toks[j])[1]
+
+
+def _parse_int(toks: list[str], i: int) -> tuple[float | None, int, str | None]:
+    val, last, j = None, None, i
+    while j < len(toks):
+        if toks[j] == "и" and val is not None:
+            nk = _kind(toks, j + 1)
+            if (nk == "unit" and last in ("tens", "hund")) or (nk in ("tens", "teen") and last == "hund"):
+                j += 1
+                continue
+            break
+        c = _cls(toks[j])
+        if c is None:
+            break
+        k, v = c
+        if val is None:
+            if k == "digit":
+                return v, j + 1, "digit"
+            if k in ("unit", "teen", "tens", "hund"):
+                val, last, j = v, k, j + 1
+                continue
+            break
+        if (k in ("tens", "teen") and last == "hund") or (k == "unit" and last in ("tens", "hund")):
+            val, last, j = val + v, k, j + 1
+            continue
+        break
+    return val, j, last
+
+
+def _parse_number(toks: list[str], i: int) -> tuple[float, int] | None:
+    val, j, last = _parse_int(toks, i)
+    if val is None:
+        return None
+    while j < len(toks):
+        k = _kind(toks, j)
+        if k in ("cm",):
+            j += 1
+        elif k == "dec":                                           # „дванайсет цяло пет“
+            frac, j2, _ = _parse_int(toks, j + 1)
+            if frac is None:
+                break
+            val += frac / 10 ** len(str(int(frac)))
+            j = j2
+        elif toks[j] == "и" and _kind(toks, j + 1) == "half":       # „… и половина“
+            val += 0.5
+            j += 2
+        elif toks[j] == "и" and _kind(toks, j + 1) == "unit" and last in ("teen", "unit", "digit"):
+            val += _value(toks, j + 1) / 10                          # „дванайсет и пет“ = 12,5
+            j += 2
+            if _kind(toks, j) == "mm":
+                j += 1
+        elif toks[j] == "и":                                         # „12 сантиметра и 5 милиметра“
+            mm, j2, _ = _parse_int(toks, j + 1)
+            if mm is not None and _kind(toks, j2) == "mm":
+                val += mm / 10
+                j = j2 + 1
+            else:
+                break
+        elif k == "half":                                            # „дванайсет половина“
+            val += 0.5
+            j += 1
+        else:
+            break
+    return val, j
+
+
+def find_numbers(toks: list[str]) -> list[tuple[float, int, int]]:
+    out, i = [], 0
+    while i < len(toks):
+        r = _parse_number(toks, i)
+        if r:
+            out.append((r[0], i, r[1]))
+            i = r[1]
+        else:
+            i += 1
+    return out
+
+
+def fmt(v: float) -> str:
+    return (f"{v:.1f}".rstrip("0").rstrip(".")).replace(".", ",")
+
+
+# ------------------------------------------------------------------ съвпадение
 @dataclass
 class Match:
     id: str | None
@@ -78,10 +209,13 @@ class Match:
     score: float
     text: str
     slots: dict = field(default_factory=dict)
+    value: float | None = None
+    unit: str = ""
+    reason: str = ""
 
     def as_dict(self) -> dict:
-        return {"id": self.id, "label": self.label, "score": round(self.score, 3),
-                "text": self.text, "slots": self.slots}
+        return {"id": self.id, "label": self.label, "score": round(self.score, 3), "text": self.text,
+                "slots": self.slots, "value": self.value, "unit": self.unit, "reason": self.reason}
 
 
 class CommandMatcher:
@@ -93,19 +227,36 @@ class CommandMatcher:
             return
         cfg = json.loads(p.read_text(encoding="utf-8"))
         self.threshold = float(cfg.get("threshold", 0.72))
-        # slot -> [(value, normalized_variant)]
         self.slots: dict[str, list[tuple[str, str]]] = {}
         for slot, values in cfg["slots"].items():
-            self.slots[slot] = [(val, " ".join(normalize(v)).replace(" ", ""))
+            self.slots[slot] = [(val, "".join(tokenize(v)))
                                 for val, variants in values.items() for v in [val, *variants]]
+        self.slot_labels = cfg.get("slot_labels", {})
+        self.diffs = cfg.get("diffs", [])
         self.commands = cfg["commands"]
+        self.value_cfg = cfg.get("value")            # None = команди без число
+        self.actions = {aid: [ "".join(tokenize(w)) for w in a["words"]] for aid, a in cfg.get("actions", {}).items()}
+        self.action_labels = {aid: a.get("label", aid) for aid, a in cfg.get("actions", {}).items()}
         self.enabled = True
-        log.info("Заредени %d команди, %d слота, праг %.2f", len(self.commands), len(self.slots), self.threshold)
+        log.info("Заредени %d команди, %d действия, праг %.2f, стойност: %s", len(self.commands),
+                 len(self.actions), self.threshold, self.value_cfg or "няма")
+
+    def state(self, values: dict[str, float], garment: int, event: str, key: str | None) -> dict:
+        """Текущото изделие: стойности по команди + разлики (a − b)."""
+        labels = {c["id"]: c["label"] for c in self.commands}
+        diffs = []
+        for d in self.diffs:
+            a, b = values.get(d["a"]), values.get(d["b"])
+            v = None if a is None or b is None else round(a - b, 2)
+            diffs.append({"id": d["id"], "label": d["label"], "value": v,
+                          "text": None if v is None else ("+" if v > 0 else "") + fmt(v) + " " + (self.value_cfg or {}).get("unit", "")})
+        return {"type": "measurements", "garment": garment, "event": event, "key": key,
+                "values": {c["id"]: {"label": labels[c["id"]], "value": values.get(c["id"])} for c in self.commands},
+                "diffs": diffs, "complete": all(c["id"] in values for c in self.commands)}
 
     def _best(self, slot: str, tokens: list[str]) -> tuple[str | None, float, str]:
         """Най-добрата стойност за слота; при равенство печели по-късната дума (поправка в речта)."""
         best = (None, 0.0, "", -1)
-        # кандидати: отделни думи + слепени съседни двойки („под плата“ → „подплата“)
         cands = [(i, t) for i, t in enumerate(tokens)]
         cands += [(i + 1, tokens[i] + tokens[i + 1]) for i in range(len(tokens) - 1)]
         for pos, tok in cands:
@@ -115,19 +266,60 @@ class CommandMatcher:
                     best = (value, s, tok, pos)
         return best[0], best[1], best[2]
 
+    def _action(self, tokens: list[str]) -> tuple[str, float] | None:
+        if not self.actions or len(tokens) > 3:      # действие = кратка самостоятелна фраза
+            return None
+        best = None
+        for aid, words in self.actions.items():
+            for tok in tokens:
+                for w in words:
+                    s = similarity(tok, w)
+                    if s >= 0.8 and (best is None or s > best[1]):
+                        best = (aid, s)
+        return best
+
+    def _check_value(self, toks: list[str], used: set[str]) -> tuple[float | None, str]:
+        vc = self.value_cfg
+        nums = [n for n in find_numbers(toks)]
+        if not nums:
+            return None, "липсва число"
+        k = 10 ** int(vc.get("decimals", 1))
+        v = int(nums[-1][0] * k + 0.5) / k                           # последното число печели; 3,25 → 3,3
+        if v < vc.get("min", float("-inf")) or v > vc.get("max", float("inf")):
+            return v, f"{fmt(v)} е извън {fmt(vc['min'])}–{fmt(vc['max'])}"
+        step = vc.get("step")
+        if step and abs(round(v / step) * step - v) > 1e-6:
+            return v, f"{fmt(v)} не е кратно на {fmt(step)}"
+        return v, ""
+
     def match(self, text: str) -> Match | None:
         if not self.enabled:
             return None
-        tokens = normalize(text)
+        tokens = tokenize(text)
         if not tokens:
             return None
+        words = [t for t in tokens if not t[0].isdigit()]
         found = {}
         for slot in self.slots:
-            value, score, word = self._best(slot, tokens)
+            value, score, word = self._best(slot, words)
             found[slot] = {"value": value if score >= self.threshold else None,
                            "score": round(score, 3), "word": word}
+
         for cmd in self.commands:
             if all(found[s]["value"] == v for s, v in cmd["slots"].items()):
                 score = min(found[s]["score"] for s in cmd["slots"])
-                return Match(cmd["id"], cmd["label"], score, text, found)
-        return Match(None, "", 0.0, text, found)
+                m = Match(cmd["id"], cmd["label"], score, text, found)
+                if self.value_cfg:
+                    m.unit = self.value_cfg.get("unit", "")
+                    m.value, m.reason = self._check_value(tokens, set())
+                    if m.reason and self.value_cfg.get("required", True):
+                        m.id = None                                  # командата е позната, но не е валидна
+                    else:
+                        m.label = f"{cmd['label']} – {fmt(m.value)} {m.unit}".strip()
+                return m
+
+        act = self._action(tokens)
+        if act:
+            return Match(act[0], self.action_labels[act[0]], act[1], text, found)
+        missing = [s for s in self.slots if found[s]["value"] is None]
+        return Match(None, "", 0.0, text, found, reason="не разпознах: " + ", ".join(self.slot_labels.get(s, s) for s in missing))
