@@ -192,6 +192,18 @@ def pulse_activate(c: MicChoice) -> None:
             log.debug("set-source-port: %s", e)
     _pactl("set-default-source", src)
     c.device = _pulse_device_index()
+    # звукът за обратна връзка – към същата карта (слушалката на USB или жака)
+    if os.getenv("FEEDBACK_SINK", "auto") == "auto":
+        card = re.sub(r"^alsa_input\.", "", src).rsplit(".", 1)[0]
+        try:
+            for line in _pactl("list", "short", "sinks").splitlines():
+                parts = line.split("\t")
+                if len(parts) > 1 and card and card in parts[1]:
+                    _pactl("set-default-sink", parts[1])
+                    c.extra["sink"] = parts[1]
+                    break
+        except Exception as e:  # noqa: BLE001
+            log.debug("sink: %s", e)
 
 
 # ----------------------------------------------------------------- Чист ALSA
@@ -228,8 +240,16 @@ def alsa_choose(manual: str = "") -> MicChoice | None:
     if best is None:
         return None
     _, i, d, kind = best
+    out = None
+    m = re.search(r"\(hw:(\d+),", d["name"])
+    if m:                                   # изход на същата карта – за звуковите сигнали
+        for j, o in enumerate(sd.query_devices()):
+            if o["max_output_channels"] > 0 and f"(hw:{m.group(1)}," in o["name"]:
+                out = j
+                break
     return MicChoice(key=f"alsa:{d['name']}", label=d["name"], kind=kind, device=i,
-                     rate=int(d["default_samplerate"]), channels=min(2, int(d["max_input_channels"])))
+                     rate=int(d["default_samplerate"]), channels=min(2, int(d["max_input_channels"])),
+                     extra={"out_device": out})
 
 
 # ------------------------------------------------------------------ Selector

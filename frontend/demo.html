@@ -37,6 +37,11 @@
   #meas td.flash { background: #1f5f32; }
   #meas td.diff { background: #1b2b45; color: #9cf; }
   #meas th.row { text-align: right; }
+  #entries { list-style: none; padding: 0; margin: 0 0 14px; font-size: 16px; }
+  #entries li { display: flex; gap: 12px; padding: 6px 10px; border-bottom: 1px solid #2a2a2a; }
+  #entries li b { min-width: 2em; color: #888; font-weight: 400; }
+  #entries li .v { margin-left: auto; font-weight: 600; }
+  #entries li small { color: #777; }
   #garment { color: #888; font-size: 14px; margin-bottom: 6px; }
   #chromeInfo { font-size: 14px; color: #aaa; margin: 0 0 10px; line-height: 1.5; }
   #chromeInfo b { color: #eee; }
@@ -56,7 +61,7 @@
 <main id="main" class="single">
   <section>
     <h2>Parakeet (сървър) <span id="speaking" class="speaking">тишина</span></h2>
-    <div id="cmd">чакам команда… <small>напр. „сако горе дванайсет и половина“ · „отмени“ · „следващо“</small></div>
+    <div id="cmd">чакам команда… <small>напр. „сако горе дванайсет и половина“ · „изтрий“ · „следващо“</small></div>
     <div id="garment"></div>
     <table id="meas">
       <thead><tr><th></th><th>подплата</th><th>сако</th><th>разлика</th></tr></thead>
@@ -65,6 +70,7 @@
         <tr><th class="row">долу</th><td id="m_podplata_dolu"></td><td id="m_sako_dolu"></td><td id="d_dolu" class="diff"></td></tr>
       </tbody>
     </table>
+    <ol id="entries"></ol>
     <div id="partial" class="partial"></div>
     <div id="log" class="log"></div>
   </section>
@@ -136,7 +142,18 @@
         const td = $("d_" + d.id);
         if (td) td.textContent = d.text ?? "—";
       }
-      if (st.event === "undo") { $("cmd").className = "miss"; $("cmd").textContent = "Отменено"; }
+      const ol = $("entries");
+      ol.replaceChildren(...(st.entries || []).slice().reverse().map((e) => {
+        const li = document.createElement("li");
+        li.innerHTML = "<b></b><span></span><small></small><span class=v></span>";
+        li.children[0].textContent = e.seq + ".";
+        li.children[1].textContent = e.label;
+        li.children[2].textContent = e.ts + " · „" + e.text + "“";
+        li.children[3].textContent = num(e.value) + " см";
+        return li;
+      }));
+      if (st.event === "delete") { $("cmd").className = "miss"; $("cmd").textContent = "Изтрит последният запис"; }
+      if (st.event === "delete_empty") { $("cmd").className = "miss"; $("cmd").textContent = "Няма запис за изтриване"; }
       if (st.event === "next") { $("cmd").className = "miss"; $("cmd").textContent = "Ново изделие №" + st.garment; }
     },
     onFinal(text, seg, info) {

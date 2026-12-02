@@ -1,7 +1,7 @@
 """
 BG STT сървър – стрийминг транскрипция на български през WebSocket.
 
-Протокол  ws://HOST:8000/ws/stt[?token=...]
+Протокол  ws://HOST:8000/ws/stt[?token=...&station=ИМЕ]   (station = работно място; по подразбиране IP)
   клиент → сървър
     binary : PCM int16 little-endian, 16 kHz, mono (произволни парчета, напр. 100 ms)
     text   : {"type": "flush"}  – приключи текущия сегмент веднага (напр. пуснат PTT бутон)
@@ -11,10 +11,11 @@ BG STT сървър – стрийминг транскрипция на бъл�
     {"type": "speech",  "active": true|false, "seg": N}
     {"type": "partial", "seg": N, "text": "..."}
     {"type": "final",   "seg": N, "text": "...", "duration": 2.1, "latency": 0.18, "command": id|null}
-    {"type": "command", "seg": N, "id": "sako_gore"|"undo"|null, "label": "Сако горе – 12,5 см",
+    {"type": "command", "seg": N, "id": "sako_gore"|"delete"|"next"|null, "label": "Сако горе – 12,5 см",
                         "value": 12.5, "unit": "см", "score": 0.92, "text": "...", "slots": {...},
                         "reason": ""}   (id=null → не е валидна команда, причината е в reason)
-    {"type": "measurements", "garment": 1, "event": "init|set|undo|next", "key": "sako_gore",
+    {"type": "measurements", "station": "pi-1", "garment": 1, "event": "init|set|delete|delete_empty|next",
+     "key": "sako_gore", "entries": [{"seq": 1, "ts": "14:05:12", "label": "Сако горе", "value": 12.5}, ...],
      "values": {"sako_gore": {"label": "Сако горе", "value": 12.5}, ...},
      "diffs": [{"id": "gore", "label": "...", "value": 1.5, "text": "+1,5 см"}, ...], "complete": false}
     {"type": "error",   "message": "..."}
@@ -36,6 +37,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from commands import CommandMatcher
 from config import settings
 from engines import SR, Corrector, load_asr, load_denoiser, load_vad
+from storage import Storage
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("stt")
@@ -48,6 +50,7 @@ class Engines:
         self.denoise = load_denoiser()
         self.correct = Corrector(settings.corrections_file)
         self.commands = CommandMatcher(settings.commands_file)
+        self.store = Storage(settings.db_path) if self.commands.enabled else None
         # един worker → GPU/CPU заявките се сериализират, без борба за паметта
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="asr")
         self.transcribe(np.zeros(SR, dtype=np.float32))  # загрявка
@@ -150,17 +153,14 @@ class Segmenter:
 
 # ----------------------------------------------------------------------- Session
 class Session:
-    def __init__(self, ws: WebSocket, peer: str = "?") -> None:
-        self.ws, self.peer = ws, peer
+    def __init__(self, ws: WebSocket, peer: str = "?", station: str = "") -> None:
+        self.ws, self.peer, self.station = ws, peer, station or peer.split(":")[0]
         self.seg = Segmenter(ENG.vad.new_stream(), ENG.vad.HOP)
         self.seg_id = 0
         self.closed_upto = 0          # последен финализиран сегмент
         self.partial_busy = False
         self.last_partial = 0.0
         self.finals: asyncio.Queue = asyncio.Queue()
-        self.values: dict[str, float] = {}           # измервания на текущото изделие
-        self.history: list[tuple[str, float | None]] = []
-        self.garment = 1
         self.worker = asyncio.create_task(self._final_worker())
 
     async def send(self, obj: dict) -> None:
@@ -192,33 +192,35 @@ class Session:
                 log.exception("ASR грешка")
                 await self.send({"type": "error", "message": str(e)})
 
-    # ---- измервания на изделието: задаване, отмяна, следващо
+    # ---- измервания: всеки запис е нов ред в базата (в реда на въвеждане)
+    def state(self, event: str, key: str | None = None) -> dict:
+        st = ENG.store
+        return ENG.commands.state(st.current_values(self.station), st.garment(self.station), event, key,
+                                  st.entries(self.station), self.station)
+
     async def _apply(self, cmd) -> None:
-        if not cmd.id:
+        if not cmd.id or ENG.store is None:
             return
-        if cmd.id == "undo":
-            if not self.history:
-                return
-            key, prev = self.history.pop()
-            if prev is None:
-                self.values.pop(key, None)
-            else:
-                self.values[key] = prev
-            event = "undo"
+        st, key = ENG.store, None
+        if cmd.id == "delete":
+            row = st.delete_last(self.station)
+            event = "delete" if row else "delete_empty"
+            key = row["key"] if row else None
+            if row:
+                log.info("[%s] изтрит запис #%d %s %s", self.station, row["id"], row["label"], row["value"])
         elif cmd.id == "next":
-            self.values, self.history = {}, []
-            self.garment += 1
-            key, event = None, "next"
+            g = st.next_garment(self.station)
+            event = "next"
+            log.info("[%s] ново изделие №%d", self.station, g)
         elif cmd.value is not None:
             key, event = cmd.id, "set"
-            self.history.append((key, self.values.get(key)))
-            self.values[key] = cmd.value
+            st.add(self.station, cmd.id, cmd.label.split(" – ")[0], cmd.value, cmd.text)
         else:
             return
-        state = ENG.commands.state(self.values, self.garment, event, key)
+        state = self.state(event, key)
         await self.send(state)
         if event == "set" and any(d["value"] is not None for d in state["diffs"]):
-            log.info("[%s] изделие %d: %s", self.peer, self.garment,
+            log.info("[%s] изделие %d: %s", self.station, state["garment"],
                      ", ".join(f"{d['id']}={d['text']}" for d in state["diffs"] if d["text"]))
 
     def _finalize(self, audio: np.ndarray | None, seg_id: int) -> None:
@@ -290,6 +292,33 @@ async def health():
             "device": settings.device, "denoise": ENG is not None and ENG.denoise is not None}
 
 
+@app.get("/entries")
+async def entries(station: str | None = None, deleted: bool = False, limit: int = 1000):
+    """Записите в реда на въвеждане (JSON)."""
+    if ENG.store is None:
+        return []
+    return ENG.store.export(station, deleted, limit)
+
+
+@app.get("/export.csv")
+async def export_csv(station: str | None = None, deleted: bool = False):
+    """Всички записи като CSV (за Excel): ; разделител, десетична запетая."""
+    import csv
+    import io
+
+    from fastapi.responses import Response
+
+    rows = ENG.store.export(station, deleted) if ENG.store else []
+    buf = io.StringIO()
+    w = csv.writer(buf, delimiter=";")
+    w.writerow(["№", "час", "работно място", "изделие", "позиция", "стойност см", "чух", "изтрит"])
+    for r in rows:
+        w.writerow([r["id"], r["ts"], r["station"], r["garment"], r["label"],
+                    str(r["value"]).replace(".", ","), r["text"], "да" if r["deleted"] else ""])
+    return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": "attachment; filename=measurements.csv"})
+
+
 @app.websocket("/ws/stt")
 async def ws_stt(ws: WebSocket):
     if settings.auth_token and ws.query_params.get("token") != settings.auth_token:
@@ -297,11 +326,11 @@ async def ws_stt(ws: WebSocket):
         return
     await ws.accept()
     peer = f"{ws.client.host}:{ws.client.port}" if ws.client else "?"
-    s = Session(ws, peer)
-    log.info("Връзка от %s", peer)
+    s = Session(ws, peer, ws.query_params.get("station", ""))
+    log.info("Връзка от %s (работно място: %s)", peer, s.station)
     await s.send({"type": "ready"})
-    if ENG.commands.enabled:
-        await s.send(ENG.commands.state(s.values, s.garment, "init", None))
+    if ENG.store is not None:
+        await s.send(s.state("init"))
     try:
         while True:
             msg = await ws.receive()

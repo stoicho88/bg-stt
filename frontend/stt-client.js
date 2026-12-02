@@ -8,8 +8,8 @@
  *     onStatus:  (status) => {},         // {server, mic, mode, sending}
  *     onLevel:   (rms) => {},            // ниво на микрофона 0..1
  *     onCommand: (cmd) => {},            // {id, label, value, unit, score, text, reason}
- *                                        // id=null → невалидна (виж reason); id="undo"/"next"
- *     onMeasurements: (st) => {},        // {garment, values, diffs:[{label, value, text}], complete}
+ *                                        // id=null → невалидна (виж reason); id="delete"/"next"
+ *     onMeasurements: (st) => {},        // {garment, event, entries:[…по ред], values, diffs, complete}
  *   });
  *   stt.pttDown(); stt.pttUp();          // при MODE=ptt
  *   stt.mute(); stt.unmute(); stt.flush();

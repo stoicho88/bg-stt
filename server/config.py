@@ -51,6 +51,7 @@ class Settings:
 
     corrections_file: str = os.getenv("CORRECTIONS_FILE", str(Path(__file__).with_name("corrections.json")))
     commands_file: str = os.getenv("COMMANDS_FILE", str(Path(__file__).with_name("commands.json")))
+    db_path: str = os.getenv("DB_PATH", "/var/lib/bg-stt/measurements.db")
     save_audio_dir: str = os.getenv("SAVE_AUDIO_DIR", "")   # записва сегментите като WAV (за тестове/дообучение)
 
 

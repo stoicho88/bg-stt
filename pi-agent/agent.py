@@ -28,6 +28,7 @@ from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
+from feedback import Feedback
 from mic import MicChoice, MicSelector, Resampler
 
 # ------------------------------------------------------------------ настройки
@@ -40,6 +41,7 @@ if _env.exists():
 
 SERVER_URL = os.getenv("STT_SERVER_URL", "ws://192.168.1.10:8000/ws/stt")
 STT_TOKEN = os.getenv("STT_TOKEN", "")
+STATION_ID = os.getenv("STATION_ID", "") or __import__("socket").gethostname()
 LOCAL_HOST = os.getenv("LOCAL_HOST", "127.0.0.1")
 LOCAL_PORT = int(os.getenv("LOCAL_PORT", "8765"))
 MODE = os.getenv("MODE", "continuous")            # continuous | ptt
@@ -63,6 +65,7 @@ class Agent:
         self.selector = MicSelector()
         self.mic: MicChoice | None = None
         self.resampler = Resampler(16000)
+        self.feedback = Feedback()
 
     # ---------------------------------------------------------------- статус
     @property
@@ -129,6 +132,7 @@ class Agent:
                     raise RuntimeError("няма намерен микрофон")
                 with self._open(c):
                     self.mic, self.mic_ok = c, True
+                    self.feedback.device = c.extra.get("out_device")
                     self.last_block = time.monotonic()
                     await self.broadcast(self.status())
                     next_check = time.monotonic() + 2
@@ -151,12 +155,14 @@ class Agent:
 
     # --------------------------------------------------------------- сървър
     async def server_loop(self) -> None:
-        url = SERVER_URL + (f"?token={STT_TOKEN}" if STT_TOKEN else "")
+        from urllib.parse import urlencode
+        q = {"station": STATION_ID, **({"token": STT_TOKEN} if STT_TOKEN else {})}
+        url = SERVER_URL + ("&" if "?" in SERVER_URL else "?") + urlencode(q)
         backoff = 1
         while True:
             try:
                 async with connect(url, ping_interval=10, ping_timeout=10, max_size=2**20) as ws:
-                    log.info("Свързан със сървъра %s", SERVER_URL)
+                    log.info("Свързан със сървъра %s като '%s'", SERVER_URL, STATION_ID)
                     self.server_ws, backoff = ws, 1
                     await self.broadcast(self.status())
                     sender = asyncio.create_task(self._send_audio(ws))
@@ -164,6 +170,10 @@ class Agent:
                         async for msg in ws:
                             if isinstance(msg, str):
                                 await self.broadcast(msg)
+                                try:
+                                    self.feedback.on_message(json.loads(msg))
+                                except Exception as e:  # noqa: BLE001
+                                    log.debug("feedback: %s", e)
                     finally:
                         sender.cancel()
             except Exception as e:  # noqa: BLE001

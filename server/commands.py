@@ -241,7 +241,8 @@ class CommandMatcher:
         log.info("Заредени %d команди, %d действия, праг %.2f, стойност: %s", len(self.commands),
                  len(self.actions), self.threshold, self.value_cfg or "няма")
 
-    def state(self, values: dict[str, float], garment: int, event: str, key: str | None) -> dict:
+    def state(self, values: dict[str, float], garment: int, event: str, key: str | None,
+              entries: list[dict] | None = None, station: str = "") -> dict:
         """Текущото изделие: стойности по команди + разлики (a − b)."""
         labels = {c["id"]: c["label"] for c in self.commands}
         diffs = []
@@ -250,7 +251,9 @@ class CommandMatcher:
             v = None if a is None or b is None else round(a - b, 2)
             diffs.append({"id": d["id"], "label": d["label"], "value": v,
                           "text": None if v is None else ("+" if v > 0 else "") + fmt(v) + " " + (self.value_cfg or {}).get("unit", "")})
-        return {"type": "measurements", "garment": garment, "event": event, "key": key,
+        return {"type": "measurements", "station": station, "garment": garment, "event": event, "key": key,
+                "entries": [{"seq": i + 1, "id": e["id"], "ts": e["ts"][11:], "key": e["key"], "label": e["label"],
+                             "value": e["value"], "text": e["text"]} for i, e in enumerate(entries or [])],
                 "values": {c["id"]: {"label": labels[c["id"]], "value": values.get(c["id"])} for c in self.commands},
                 "diffs": diffs, "complete": all(c["id"] in values for c in self.commands)}
 
