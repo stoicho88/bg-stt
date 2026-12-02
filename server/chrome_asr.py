@@ -21,6 +21,18 @@ from config import settings
 log = logging.getLogger("chrome")
 
 
+# Без прозорец: без връзка към екрана (root няма достъп до X → графичният процес пада и Chrome виси)
+HEADLESS_ARGS = ["--disable-gpu", "--ozone-platform=headless", "--use-angle=swiftshader"]
+
+
+def chrome_env(headless: bool) -> dict:
+    env = dict(os.environ)
+    if headless:
+        for k in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS"):
+            env.pop(k, None)
+    return env
+
+
 class ChromeBridge:
     def __init__(self) -> None:
         self.pw = None
@@ -43,13 +55,16 @@ class ChromeBridge:
                 "--disable-backgrounding-occluded-windows"]
         if hasattr(os, "geteuid") and os.geteuid() == 0:
             args.append("--no-sandbox")              # Chrome отказва да тръгне като root без това
+        env = chrome_env(settings.chrome_headless)
+        if settings.chrome_headless:
+            args += HEADLESS_ARGS
         os.makedirs(settings.chrome_profile, exist_ok=True)
         log.info("Пускам Playwright…")
         self.pw = await asyncio.wait_for(async_playwright().start(), 30)
         log.info("Пускам Chrome: %s (headless=%s, профил %s)…", exe, settings.chrome_headless, settings.chrome_profile)
         self.context = await self.pw.chromium.launch_persistent_context(
             settings.chrome_profile, executable_path=exe, headless=settings.chrome_headless,
-            args=args, ignore_default_args=["--mute-audio"], timeout=30000)
+            args=args, ignore_default_args=["--mute-audio"], env=env, timeout=30000)
         base = f"http://127.0.0.1:{settings.port}"
         try:
             await self.context.grant_permissions(["microphone"], origin=base)

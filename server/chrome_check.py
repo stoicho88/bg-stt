@@ -56,11 +56,18 @@ async def main():
     args = ["--autoplay-policy=no-user-gesture-required", "--use-fake-ui-for-media-stream"]
     if os.geteuid() == 0:
         args.append("--no-sandbox")
+    env = dict(os.environ)
+    if headless:   # без връзка към екрана – иначе root получава „No protocol specified“ и Chrome виси
+        args += ["--disable-gpu", "--ozone-platform=headless", "--use-angle=swiftshader"]
+        for k in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS"):
+            env.pop(k, None)
+    elif os.geteuid() == 0:
+        print("   (с прозорец като root: ако не тръгне, изпълни първо като обикновения потребител: xhost +si:localuser:root)")
     profile = os.getenv("CHROME_PROFILE", "/var/lib/bg-stt/chrome-profile")
     os.makedirs(profile, exist_ok=True)
     print(f"3. Chrome (headless={headless}, профил {profile})…", end=" ", flush=True)
     ctx = await pw.chromium.launch_persistent_context(profile, executable_path=exe, headless=headless,
-                                                      args=args, timeout=30000)
+                                                      args=args, env=env, timeout=30000)
     print("OK")
     page = await ctx.new_page()
     await page.goto(url)
