@@ -62,7 +62,7 @@ install)
     cat > "$UNIT" <<UNIT
 [Unit]
 Description=BG STT агент (микрофон → сървър)
-After=pipewire.service pipewire-pulse.service pulseaudio.service network-online.target
+After=pipewire.service pipewire-pulse.service pulseaudio.service
 
 [Service]
 WorkingDirectory=$AGENT
@@ -88,8 +88,8 @@ Environment=PULSE_SERVER=unix:/run/user/$UIDN/pulse/native"
     cat > "$UNIT" <<UNIT
 [Unit]
 Description=BG STT агент (микрофон → сървър)
-After=network-online.target sound.target
-Wants=network-online.target
+# без network-online: на някои системи чака ~2 мин; агентът сам се свързва наново
+After=network.target sound.target
 
 [Service]
 User=$RUNAS
