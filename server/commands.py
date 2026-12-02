@@ -304,6 +304,8 @@ class CommandMatcher:
             return
         cfg = json.loads(p.read_text(encoding="utf-8"))
         self.threshold = float(cfg.get("threshold", 0.72))
+        self._raw_slots = cfg["slots"]
+        self._raw_actions = cfg.get("actions", {})
         self.slots: dict[str, list[tuple[str, str]]] = {}
         for slot, values in cfg["slots"].items():
             self.slots[slot] = [(val, "".join(tokenize(v)))
@@ -317,6 +319,19 @@ class CommandMatcher:
         self.enabled = True
         log.info("Заредени %d команди, %d действия, праг %.2f, стойност: %s", len(self.commands),
                  len(self.actions), self.threshold, self.value_cfg or "няма")
+
+    def phrases(self) -> list[str]:
+        """Думи за подсказване на разпознаването (Chrome contextual biasing)."""
+        if not self.enabled:
+            return []
+        out: list[str] = []
+        for values in self._raw_slots.values():
+            out += list(values)
+        for c in self.commands:
+            out.append(c["label"].lower())
+        out += [w for a in self._raw_actions.values() for w in a["words"][:3]]
+        out += ["половина", "цяло", "сантиметра"]
+        return list(dict.fromkeys(out))
 
     def state(self, values: dict[str, float], garment: int, event: str, key: str | None,
               entries: list[dict] | None = None, station: str = "") -> dict:

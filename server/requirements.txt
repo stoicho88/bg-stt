@@ -4,3 +4,5 @@ numpy>=1.26
 onnx-asr[gpu,hub]>=0.7     # за сървър без GPU: onnx-asr[cpu,hub]
 # По избор – шумопотискане (DENOISE=1):
 # torch torchaudio deepfilternet
+# За ASR_BACKEND=chrome (ползва инсталирания Google Chrome, не сваля браузър):
+# playwright

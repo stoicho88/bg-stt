@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="bg">
+<head><meta charset="utf-8"><title>bg-stt chrome worker</title></head>
+<body>
+<pre id="log"></pre>
+<script>
+/*
+ * Скрит таб на сървъра: получава PCM 16 kHz по WebSocket, превръща го в аудио поток
+ * и го подава на вграденото разпознаване на Chrome (SpeechRecognition.start(track)).
+ * Резултатите се връщат на сървъра: partial / final / speech / error / status.
+ */
+const q = new URLSearchParams(location.search);
+const SID = q.get("sid");
+const LANG = q.get("lang") || "bg-BG";
+const LOCAL = q.get("local") === "1";
+const PHRASES = JSON.parse(q.get("phrases") || "[]");
+const BOOST = parseFloat(q.get("boost") || "3");
+
+const logEl = document.getElementById("log");
+const log = (...a) => { console.log(...a); logEl.textContent = (a.join(" ") + "\n" + logEl.textContent).slice(0, 4000); };
+
+const ws = new WebSocket(`ws://${location.host}/ws/chrome-worker?sid=${encodeURIComponent(SID)}`);
+ws.binaryType = "arraybuffer";
+const send = (o) => { if (ws.readyState === 1) ws.send(JSON.stringify(o)); };
+
+// ---------------------------------------------------------------- аудио поток
+const ctx = new AudioContext({ sampleRate: 16000 });
+const dest = ctx.createMediaStreamDestination();
+const track = dest.stream.getAudioTracks()[0];
+// Chrome разпознава само поток, който „се възпроизвежда“ – пускаме го тихо
+const sink = new Audio();
+sink.srcObject = dest.stream;
+sink.volume = 0;
+sink.play().catch(() => {});
+let playAt = 0;
+
+function pushPcm(buf) {
+  const i16 = new Int16Array(buf);
+  if (!i16.length) return;
+  const f = new Float32Array(i16.length);
+  for (let k = 0; k < i16.length; k++) f[k] = i16[k] / 32768;
+  const ab = ctx.createBuffer(1, f.length, 16000);
+  ab.copyToChannel(f, 0);
+  const src = ctx.createBufferSource();
+  src.buffer = ab;
+  src.connect(dest);
+  const now = ctx.currentTime;
+  if (playAt < now + 0.02 || playAt > now + 1.0) playAt = now + 0.06;   // малък буфер срещу накъсване
+  src.start(playAt);
+  playAt += ab.duration;
+}
+
+// ------------------------------------------------------------- разпознаване
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, want = true, restarting = false;
+
+async function prepare() {
+  if (!SR) { send({ type: "error", error: "no-speech-recognition", fatal: true }); return false; }
+  if (LOCAL && SR.available) {
+    try {
+      let st = await SR.available({ langs: [LANG], processLocally: true });
+      log("наличност локално:", st);
+      if (st === "downloadable" || st === "downloading") {
+        send({ type: "status", status: "installing" });
+        const ok = await SR.install({ langs: [LANG], processLocally: true });
+        st = ok ? "available" : "unavailable";
+        log("инсталация:", ok);
+      }
+      send({ type: "status", status: "local:" + st });
+      if (st !== "available") { send({ type: "error", error: "local-unavailable:" + st, fatal: true }); return false; }
+    } catch (e) { log("available():", e); }
+  }
+  return true;
+}
+
+function makeRec() {
+  const r = new SR();
+  r.lang = LANG;
+  r.continuous = true;
+  r.interimResults = true;
+  r.maxAlternatives = 1;
+  if ("processLocally" in r) r.processLocally = LOCAL;
+  if (PHRASES.length && "phrases" in r && window.SpeechRecognitionPhrase) {
+    try { r.phrases = PHRASES.map((p) => new SpeechRecognitionPhrase(p, BOOST)); } catch (e) { log("phrases:", e); }
+  }
+  r.onresult = (ev) => {
+    let interim = "";
+    for (let i = ev.resultIndex; i < ev.results.length; i++) {
+      const res = ev.results[i];
+      if (res.isFinal) send({ type: "final", text: res[0].transcript.trim(), confidence: res[0].confidence });
+      else interim += res[0].transcript;
+    }
+    if (interim.trim()) send({ type: "partial", text: interim.trim() });
+  };
+  r.onspeechstart = () => send({ type: "speech", active: true });
+  r.onspeechend = () => send({ type: "speech", active: false });
+  r.onerror = (e) => {
+    if (e.error === "no-speech" || e.error === "aborted") return;
+    log("грешка:", e.error);
+    send({ type: "error", error: e.error });
+  };
+  r.onend = () => { if (want) setTimeout(start, 50); };
+  return r;
+}
+
+function start() {
+  try {
+    rec = makeRec();
+    rec.start(track);
+    send({ type: "status", status: "listening" });
+  } catch (e) {
+    log("start:", e);
+    setTimeout(start, 1000);
+  }
+}
+
+ws.onmessage = (e) => {
+  if (typeof e.data !== "string") { pushPcm(e.data); return; }
+  const m = JSON.parse(e.data);
+  if (m.cmd === "flush" && rec) rec.stop();          // приключва изречението; onend рестартира
+  if (m.cmd === "close") { want = false; rec && rec.abort(); }
+};
+ws.onopen = async () => {
+  await ctx.resume();
+  if (await prepare()) start();
+};
+ws.onclose = () => { want = false; rec && rec.abort(); };
+</script>
+</body>
+</html>

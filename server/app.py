@@ -8,6 +8,7 @@ BG STT сървър – стрийминг транскрипция на бъл�
              {"type": "reset"}  – изхвърли текущия сегмент без резултат
   сървър → клиент
     {"type": "ready"}
+  Двигатели (ASR_BACKEND): parakeet (локален модел + Silero VAD) | chrome (Google Chrome Web Speech) | dummy
     {"type": "speech",  "active": true|false, "seg": N}
     {"type": "partial", "seg": N, "text": "..."}
     {"type": "final",   "seg": N, "text": "...", "duration": 2.1, "latency": 0.18, "command": id|null}
@@ -45,14 +46,20 @@ log = logging.getLogger("stt")
 
 class Engines:
     def __init__(self) -> None:
-        self.asr = load_asr()
-        self.vad = load_vad()
-        self.denoise = load_denoiser()
+        self.chrome = None
         self.correct = Corrector(settings.corrections_file)
         self.commands = CommandMatcher(settings.commands_file)
         self.store = Storage(settings.db_path) if self.commands.enabled else None
         # един worker → GPU/CPU заявките се сериализират, без борба за паметта
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="asr")
+        if settings.asr_backend == "chrome":
+            from chrome_asr import ChromeBridge
+            self.chrome = ChromeBridge()
+            self.asr = self.vad = self.denoise = None
+            return
+        self.asr = load_asr()
+        self.vad = load_vad()
+        self.denoise = load_denoiser()
         self.transcribe(np.zeros(SR, dtype=np.float32))  # загрявка
 
     def transcribe(self, audio: np.ndarray) -> str:
@@ -71,12 +78,35 @@ ENG: Engines | None = None
 async def lifespan(_: FastAPI):
     global ENG
     ENG = Engines()
-    log.info("Готов на %s:%s", settings.host, settings.port)
+    if ENG.chrome is not None:
+        # Chrome отваря страница от този сървър → пускаме го, след като uvicorn вече слуша
+        asyncio.get_running_loop().call_later(0.5, lambda: asyncio.ensure_future(_start_chrome()))
+    log.info("Готов на %s:%s (двигател: %s)", settings.host, settings.port, settings.asr_backend)
     yield
+    if ENG.chrome is not None:
+        await ENG.chrome.stop()
     ENG.pool.shutdown(wait=False)
 
 
+CHROME_READY = asyncio.Event()
+
+
+async def _start_chrome() -> None:
+    try:
+        await ENG.chrome.start(ENG.commands.phrases())
+        CHROME_READY.set()
+    except Exception:  # noqa: BLE001
+        log.exception("Chrome не може да се пусне")
+
+
 app = FastAPI(title="BG STT", lifespan=lifespan)
+STATIC = Path(__file__).with_name("static")
+
+
+@app.get("/chrome-worker.html")
+async def chrome_worker_page():
+    from fastapi.responses import FileResponse
+    return FileResponse(STATIC / "chrome-worker.html")
 
 
 # --------------------------------------------------------------------- Segmenter
@@ -155,7 +185,9 @@ class Segmenter:
 class Session:
     def __init__(self, ws: WebSocket, peer: str = "?", station: str = "") -> None:
         self.ws, self.peer, self.station = ws, peer, station or peer.split(":")[0]
-        self.seg = Segmenter(ENG.vad.new_stream(), ENG.vad.HOP)
+        self.seg = Segmenter(ENG.vad.new_stream(), ENG.vad.HOP) if ENG.vad is not None else None
+        self.sid = ""
+        self.speech_end = time.monotonic()
         self.seg_id = 0
         self.closed_upto = 0          # последен финализиран сегмент
         self.partial_busy = False
@@ -176,21 +208,44 @@ class Session:
             try:
                 text = await ENG.run(audio)
                 save_segment(audio, text)
-                cmd = ENG.commands.match(text) if text else None
-                latency = round(time.monotonic() - t_end, 3)
-                await self.send({"type": "final", "seg": seg_id, "text": text,
-                                 "duration": round(len(audio) / SR, 2), "latency": latency,
-                                 "command": cmd.id if cmd else None})
-                if cmd is not None:
-                    await self.send({"type": "command", "seg": seg_id, **cmd.as_dict()})
-                    await self._apply(cmd)
-                log.info("[%s] %r → %s %s(%.2f) %.0f ms", self.peer, text,
-                         cmd.id if cmd and cmd.id else "—",
-                         f"{cmd.label} " if cmd and cmd.id else (f"[{cmd.reason}] " if cmd else ""),
-                         cmd.score if cmd else 0, latency * 1000)
+                await self.deliver_final(seg_id, text, round(len(audio) / SR, 2), time.monotonic() - t_end)
             except Exception as e:  # noqa: BLE001
                 log.exception("ASR грешка")
                 await self.send({"type": "error", "message": str(e)})
+
+    async def deliver_final(self, seg_id: int, text: str, duration: float, latency: float) -> None:
+        cmd = ENG.commands.match(text) if text else None
+        latency = round(latency, 3)
+        await self.send({"type": "final", "seg": seg_id, "text": text, "duration": duration,
+                         "latency": latency, "command": cmd.id if cmd else None})
+        if cmd is not None:
+            await self.send({"type": "command", "seg": seg_id, **cmd.as_dict()})
+            await self._apply(cmd)
+        log.info("[%s] %r → %s %s(%.2f) %.0f ms", self.station, text,
+                 cmd.id if cmd and cmd.id else "—",
+                 f"{cmd.label} " if cmd and cmd.id else (f"[{cmd.reason}] " if cmd else ""),
+                 cmd.score if cmd else 0, latency * 1000)
+
+    # ---- резултати от таба на Chrome
+    async def on_chrome(self, m: dict) -> None:
+        t = m.get("type")
+        if t == "speech":
+            if m.get("active"):
+                self.seg_id += 1
+            else:
+                self.speech_end = time.monotonic()
+            await self.send({"type": "speech", "active": bool(m.get("active")), "seg": self.seg_id})
+        elif t == "partial":
+            await self.send({"type": "partial", "seg": self.seg_id, "text": ENG.correct(m.get("text", ""))})
+        elif t == "final":
+            text = ENG.correct(m.get("text", ""))
+            if text:
+                await self.deliver_final(self.seg_id, text, 0.0, max(0.0, time.monotonic() - self.speech_end))
+        elif t == "error":
+            log.warning("[%s] Chrome: %s", self.station, m.get("error"))
+            await self.send({"type": "error", "message": "chrome: " + str(m.get("error"))})
+        elif t == "status":
+            log.info("[%s] Chrome: %s", self.station, m.get("status"))
 
     # ---- измервания: всеки запис е нов ред в базата (в реда на въвеждане)
     def state(self, event: str, key: str | None = None) -> dict:
@@ -238,6 +293,9 @@ class Session:
             self.partial_busy = False
 
     async def on_audio(self, data: bytes) -> None:
+        if ENG.chrome is not None:
+            await ENG.chrome.send_audio(self, data)
+            return
         samples = np.frombuffer(data[: len(data) // 2 * 2], dtype="<i2").astype(np.float32) / 32768.0
         for kind, audio in self.seg.push(samples):
             if kind == "start":
@@ -258,6 +316,10 @@ class Session:
 
     async def on_control(self, msg: dict) -> None:
         t = msg.get("type")
+        if ENG.chrome is not None:
+            if t == "flush":
+                await ENG.chrome.flush(self)
+            return
         if t == "flush":
             was_active = self.seg.active
             self._finalize(self.seg.flush(), self.seg_id)
@@ -269,6 +331,8 @@ class Session:
 
     async def close(self) -> None:
         self.worker.cancel()
+        if ENG.chrome is not None:
+            await ENG.chrome.detach(self)
 
 
 def save_segment(audio: np.ndarray, text: str) -> None:
@@ -319,6 +383,27 @@ async def export_csv(station: str | None = None, deleted: bool = False):
                     headers={"Content-Disposition": "attachment; filename=measurements.csv"})
 
 
+@app.websocket("/ws/chrome-worker")
+async def ws_chrome_worker(ws: WebSocket):
+    if ENG.chrome is None or (ws.client and ws.client.host not in ("127.0.0.1", "::1")):
+        await ws.close(code=4403)
+        return
+    await ws.accept()
+    session = ENG.chrome.register(ws.query_params.get("sid", ""), ws)
+    if session is None:
+        await ws.close(code=4404)
+        return
+    try:
+        while True:
+            msg = await ws.receive_text()
+            try:
+                await session.on_chrome(json.loads(msg))
+            except Exception:  # noqa: BLE001
+                log.exception("chrome съобщение")
+    except WebSocketDisconnect:
+        pass
+
+
 @app.websocket("/ws/stt")
 async def ws_stt(ws: WebSocket):
     if settings.auth_token and ws.query_params.get("token") != settings.auth_token:
@@ -328,6 +413,13 @@ async def ws_stt(ws: WebSocket):
     peer = f"{ws.client.host}:{ws.client.port}" if ws.client else "?"
     s = Session(ws, peer, ws.query_params.get("station", ""))
     log.info("Връзка от %s (работно място: %s)", peer, s.station)
+    if ENG.chrome is not None:
+        try:
+            await asyncio.wait_for(CHROME_READY.wait(), 60)
+            await ENG.chrome.attach(s)
+        except Exception as e:  # noqa: BLE001
+            log.error("Chrome таб: %s", e)
+            await s.send({"type": "error", "message": f"chrome: {e}"})
     await s.send({"type": "ready"})
     if ENG.store is not None:
         await s.send(s.state("init"))

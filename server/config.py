@@ -31,12 +31,21 @@ class Settings:
     port: int = int(os.getenv("STT_PORT", "8000"))
     auth_token: str = os.getenv("STT_TOKEN", "")          # празно = без проверка
 
-    asr_backend: str = os.getenv("ASR_BACKEND", "parakeet")  # parakeet | dummy
+    asr_backend: str = os.getenv("ASR_BACKEND", "parakeet")  # parakeet | chrome | dummy
     asr_model: str = os.getenv("ASR_MODEL", "nemo-parakeet-tdt-0.6b-v3")
     asr_model_path: str = os.getenv("ASR_MODEL_PATH", "")    # локална папка (офлайн)
     asr_quant: str = os.getenv("ASR_QUANT", "")              # "" | int8
     device: str = os.getenv("STT_DEVICE", "cuda")            # cuda | cpu
     asr_language: str = os.getenv("ASR_LANGUAGE", "bg")      # bg = само български; празно = свободно
+
+    # ASR_BACKEND=chrome – вграденото разпознаване на Google Chrome
+    chrome_path: str = os.getenv("CHROME_PATH", "")                     # празно = google-chrome от PATH
+    chrome_lang: str = os.getenv("CHROME_LANG", "bg-BG")
+    chrome_local: bool = os.getenv("CHROME_LOCAL", "1") == "1"         # 1 = само на машината; 0 = облакът на Google
+    chrome_headless: bool = os.getenv("CHROME_HEADLESS", "1") == "1"
+    chrome_profile: str = os.getenv("CHROME_PROFILE", "/var/lib/bg-stt/chrome-profile")
+    chrome_phrases: bool = os.getenv("CHROME_PHRASES", "1") == "1"     # подсказва думите на командите
+    chrome_boost: str = os.getenv("CHROME_BOOST", "3")
 
     vad_backend: str = os.getenv("VAD_BACKEND", "silero")    # silero | energy
     vad_threshold: float = _f("VAD_THRESHOLD", 0.6)          # по-високо = по-малко фалшиви от машините
