@@ -92,11 +92,12 @@ CHROME_READY = asyncio.Event()
 
 
 async def _start_chrome() -> None:
+    log.info("Стартирам Chrome двигателя…")
     try:
         await ENG.chrome.start(ENG.commands.phrases())
         CHROME_READY.set()
-    except Exception:  # noqa: BLE001
-        log.exception("Chrome не може да се пусне")
+    except BaseException as e:  # noqa: BLE001
+        log.error("Chrome не може да се пусне: %r – провери с: python chrome_check.py", e)
 
 
 app = FastAPI(title="BG STT", lifespan=lifespan)
@@ -417,9 +418,12 @@ async def ws_stt(ws: WebSocket):
         try:
             await asyncio.wait_for(CHROME_READY.wait(), 60)
             await ENG.chrome.attach(s)
+        except asyncio.TimeoutError:
+            log.error("Chrome не е готов след 60 сек – виж грешката при „Стартирам Chrome двигателя“")
+            await s.send({"type": "error", "message": "chrome: не е готов"})
         except Exception as e:  # noqa: BLE001
-            log.error("Chrome таб: %s", e)
-            await s.send({"type": "error", "message": f"chrome: {e}"})
+            log.error("Chrome таб: %r", e)
+            await s.send({"type": "error", "message": f"chrome: {e!r}"})
     await s.send({"type": "ready"})
     if ENG.store is not None:
         await s.send(s.state("init"))

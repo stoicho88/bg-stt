@@ -44,10 +44,12 @@ class ChromeBridge:
         if hasattr(os, "geteuid") and os.geteuid() == 0:
             args.append("--no-sandbox")              # Chrome отказва да тръгне като root без това
         os.makedirs(settings.chrome_profile, exist_ok=True)
-        self.pw = await async_playwright().start()
+        log.info("Пускам Playwright…")
+        self.pw = await asyncio.wait_for(async_playwright().start(), 30)
+        log.info("Пускам Chrome: %s (headless=%s, профил %s)…", exe, settings.chrome_headless, settings.chrome_profile)
         self.context = await self.pw.chromium.launch_persistent_context(
             settings.chrome_profile, executable_path=exe, headless=settings.chrome_headless,
-            args=args, ignore_default_args=["--mute-audio"])
+            args=args, ignore_default_args=["--mute-audio"], timeout=30000)
         base = f"http://127.0.0.1:{settings.port}"
         try:
             await self.context.grant_permissions(["microphone"], origin=base)
