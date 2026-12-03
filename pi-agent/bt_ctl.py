@@ -76,7 +76,7 @@ def selected():
     if now - _SEL["t"] < 10:
         return _SEL["c"]
     want = os.getenv("BT_CONTROLLER", "auto").strip().lower()
-    cs = [c for c in controllers() if c["mac"]]
+    cs = controllers()               # и без MAC (busctl/dbus-send може да липсват) – при 1 контролер не трябва
     _CS["list"] = cs
     pick = None
     if want in ("", "auto", "usb"):
@@ -84,7 +84,7 @@ def selected():
     elif want in ("onboard", "internal", "uart"):
         pick = next((c for c in cs if not c["usb"]), None)
     else:
-        pick = next((c for c in cs if want in (c["hci"], c["mac"].lower())), None)
+        pick = next((c for c in cs if want in (c["hci"], (c["mac"] or "").lower())), None)
     _SEL.update(t=now, c=pick)
     return pick
 
@@ -94,7 +94,7 @@ def run(cmds, timeout=40):
     sel = selected()
     if sel is None and _strict():
         return ""                    # изрично usb/hci/MAC, а няма такъв – не пипаме вградения (по подразбиране)
-    if sel and len(controllers_cache()) > 1:
+    if sel and sel["mac"] and len(controllers_cache()) > 1:
         cmds = [("select " + sel["mac"], 0.3)] + list(cmds)
     p = subprocess.Popen(["bluetoothctl"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, universal_newlines=True)
