@@ -17,6 +17,8 @@ if [ "${1:-}" = "uninstall" ]; then
         /etc/systemd/system/bg-stt-agent.service.d/pulse.conf /usr/local/bin/bluetoothctl \
         /etc/dbus-1/system.d/bg-bt-bluetooth.conf /etc/dbus-1/system.d/bg-stt-pulseaudio-bluetooth.conf \
         /etc/dbus-1/system.d/bg-bt-pulseaudio-system.conf
+  [ -L /usr/share/pulseaudio/alsa-mixer ] && rm -f /usr/share/pulseaudio/alsa-mixer
+  rmdir /usr/share/pulseaudio 2>/dev/null || true
   rm -rf "$B"
   systemctl daemon-reload; systemctl reload dbus 2>/dev/null || true
   systemctl restart bg-stt-agent 2>/dev/null || true
@@ -68,6 +70,11 @@ grep -q '^AutoEnable=true' /etc/bluetooth/main.conf || {
   grep -q '^\[Policy\]' /etc/bluetooth/main.conf && sed -i '/^\[Policy\]/a AutoEnable=true' /etc/bluetooth/main.conf \
     || printf '\n[Policy]\nAutoEnable=true\n' >> /etc/bluetooth/main.conf; }
 sed "s|@B@|$B|g" bg-system.pa > "$B/bg-system.pa"
+# профилите на звуковите карти – PulseAudio ги търси на компилирания път /usr/share/pulseaudio
+if [ ! -e /usr/share/pulseaudio/alsa-mixer ]; then
+  mkdir -p /usr/share/pulseaudio
+  ln -s "$B/usr/share/pulseaudio/alsa-mixer" /usr/share/pulseaudio/alsa-mixer
+fi
 rfkill unblock bluetooth || true
 
 echo "== 5. Услуги"
@@ -77,6 +84,7 @@ mkdir -p /etc/systemd/system/bg-stt-agent.service.d
 cp agent-pulse.conf /etc/systemd/system/bg-stt-agent.service.d/pulse.conf
 systemctl daemon-reload
 systemctl reload dbus 2>/dev/null || true
+systemctl stop bg-stt-agent 2>/dev/null || true     # да не държи USB картата, докато PulseAudio я отваря
 systemctl enable --now bg-bluetooth
 sleep 2
 systemctl enable --now bg-pulseaudio
@@ -86,6 +94,8 @@ systemctl restart bg-stt-agent 2>/dev/null || true
 
 echo; echo "== Проверка"
 systemctl is-active bg-bluetooth bg-pulseaudio || true
+echo "Микрофони в PulseAudio:"
+PULSE_SERVER=unix:/run/pulse/native pactl list short sources 2>/dev/null | grep -v monitor || echo "!! няма"
 printf 'show\nquit\n' | bluetoothctl 2>/dev/null | grep -E "Controller|Powered" || echo "!! bluetoothctl не вижда адаптера"
 PULSE_SERVER=unix:/run/pulse/native pactl info 2>/dev/null | grep -E "Server (Name|Version)" || echo "!! PulseAudio не отговаря"
 echo
