@@ -125,8 +125,8 @@
       const el = $("cmd");
       const small = (t) => { const x = document.createElement("small"); x.textContent = t; return x; };
       el.className = c.id ? "hit" : "miss";
-      el.textContent = c.id ? c.label : (c.label ? c.label + ": " : "") + (c.reason || "не е команда");
-      el.appendChild(small(c.id
+      el.textContent = c.id ? c.label : (c.label || "Неразпозната команда") + (c.reason ? ": " + c.reason : "");
+      if (c.text) el.appendChild(small(c.id      // текстът идва само при SEND_TEXT=1
         ? `${c.id} · сходство ${(c.score * 100).toFixed(0)}% · чух: „${c.text}“`
         : `чух: „${c.text}“`));
     },

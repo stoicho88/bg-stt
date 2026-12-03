@@ -31,6 +31,12 @@ python server/app.py                            # първо пускане св
 **Без GPU:** `STT_DEVICE=cpu`, `ASR_QUANT=int8`. Междинните резултати (partial) натоварват
 процесора. При много едновременни Pi-та сложи `PARTIALS=0` или увеличи `PARTIAL_INTERVAL_S`.
 
+**`SEND_TEXT=0`** (по подразбиране): към интерфейса не се праща разпознатият текст – няма
+`partial`, `final.text` и `command.text` са празни, а всичко, което не е команда, идва като
+`command` с `id: null` и `label: "Неразпозната команда"` (`reason` остава само за позната команда
+с грешно/липсващо число, напр. „липсва число“). Текстът се вижда само в лога на сървъра.
+`SEND_TEXT=1` връща пълния текст (за настройка/демо).
+
 **Офлайн:** свали модела веднъж (`huggingface-cli download istupakov/parakeet-tdt-0.6b-v3-onnx --local-dir /opt/models/parakeet-v3`)
 и задай `ASR_MODEL_PATH`. Silero VAD също се сваля при първо пускане.
 

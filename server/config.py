@@ -56,6 +56,9 @@ class Settings:
 
     partial_interval_s: float = _f("PARTIAL_INTERVAL_S", 0.6)
     partials: bool = os.getenv("PARTIALS", "1") == "1"
+    # 0 = към интерфейса НЕ се праща разпознатият текст (без partial, final без текст,
+    # непознатото → „Неразпозната команда“). Текстът остава само в лога на сървъра.
+    send_text: bool = os.getenv("SEND_TEXT", "0") == "1"
 
     denoise: bool = os.getenv("DENOISE", "0") == "1"
     denoise_atten_lim_db: float | None = _opt_f("DENOISE_ATTEN_LIM_DB", 30)

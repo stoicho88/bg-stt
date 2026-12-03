@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import json
+import os
 import logging
 import re
 from dataclasses import dataclass, field
@@ -322,6 +323,7 @@ class CommandMatcher:
         self.filler = ["".join(tokenize(w)) for w in cur.get("filler", ["см", "сантиметра"])]
         self.order = [c["id"] for c in self.commands]
         self.labels = {c["id"]: c["label"] for c in self.commands}
+        self.send_text = os.getenv("SEND_TEXT", "0") == "1"
         self.enabled = True
         log.info("Заредени %d команди, %d действия, праг %.2f, стойност: %s", len(self.commands),
                  len(self.actions), self.threshold, self.value_cfg or "няма")
@@ -397,7 +399,8 @@ class CommandMatcher:
                           "text": None if v is None else ("+" if v > 0 else "") + fmt(v) + " " + (self.value_cfg or {}).get("unit", "")})
         return {"type": "measurements", "station": station, "garment": garment, "event": event, "key": key,
                 "entries": [{"seq": i + 1, "id": e["id"], "ts": e["ts"][11:], "key": e["key"], "label": e["label"],
-                             "value": e["value"], "text": e["text"]} for i, e in enumerate(entries or [])],
+                             "value": e["value"], "text": e["text"] if self.send_text else ""}
+                            for i, e in enumerate(entries or [])],
                 "values": {c["id"]: {"label": labels[c["id"]], "value": values.get(c["id"])} for c in self.commands},
                 "diffs": diffs, "complete": all(c["id"] in values for c in self.commands),
                 "cursor": cursor, "cursor_label": self.labels.get(cursor, ""), "order": self.order}

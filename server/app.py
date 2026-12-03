@@ -223,15 +223,28 @@ class Session:
     async def deliver_final(self, seg_id: int, text: str, duration: float, latency: float) -> None:
         cmd = ENG.commands.match(text) if text else None
         latency = round(latency, 3)
-        await self.send({"type": "final", "seg": seg_id, "text": text, "duration": duration,
-                         "latency": latency, "command": cmd.id if cmd else None})
+        await self.send({"type": "final", "seg": seg_id, "text": text if settings.send_text else "",
+                         "duration": duration, "latency": latency, "command": cmd.id if cmd else None})
         if cmd is not None:
-            await self.send({"type": "command", "seg": seg_id, **cmd.as_dict()})
+            await self.send({"type": "command", "seg": seg_id, **self._cmd_out(cmd)})
             await self._apply(cmd)
         log.info("[%s] %r → %s %s(%.2f) %.0f ms", self.station, text,
                  cmd.id if cmd and cmd.id else "—",
                  f"{cmd.label} " if cmd and cmd.id else (f"[{cmd.reason}] " if cmd else ""),
                  cmd.score if cmd else 0, latency * 1000)
+
+    @staticmethod
+    def _cmd_out(cmd) -> dict:
+        d = cmd.as_dict()
+        if settings.send_text:
+            return d
+        d["text"], d["slots"] = "", {}
+        if not d["id"]:
+            # позната команда с грешно/липсващо число – причината остава; иначе само „Неразпозната команда“
+            known = cmd.reason and not cmd.reason.startswith("не разпознах")
+            d["label"] = "Неразпозната команда"
+            d["reason"] = cmd.reason if known else ""
+        return d
 
     # ---- резултати от таба на Chrome
     async def on_chrome(self, m: dict) -> None:
@@ -242,7 +255,7 @@ class Session:
             else:
                 self.speech_end = time.monotonic()
             await self.send({"type": "speech", "active": bool(m.get("active")), "seg": self.seg_id})
-        elif t == "partial":
+        elif t == "partial" and settings.send_text:
             await self.send({"type": "partial", "seg": self.seg_id, "text": ENG.correct(m.get("text", ""))})
         elif t == "final":
             text = ENG.correct(m.get("text", ""))
@@ -320,7 +333,7 @@ class Session:
     async def _partial(self, audio: np.ndarray, seg_id: int) -> None:
         try:
             text = await ENG.run(audio)
-            if seg_id > self.closed_upto and seg_id == self.seg_id and text:
+            if seg_id > self.closed_upto and seg_id == self.seg_id and text and settings.send_text:
                 await self.send({"type": "partial", "seg": seg_id, "text": text})
         finally:
             self.partial_busy = False
@@ -341,7 +354,7 @@ class Session:
                 self._finalize(audio, self.seg_id)
                 self.seg_id += 1
         now = time.monotonic()
-        if (settings.partials and self.seg.active and not self.partial_busy
+        if (settings.partials and settings.send_text and self.seg.active and not self.partial_busy
                 and now - self.last_partial >= settings.partial_interval_s
                 and len(self.seg.frames) * self.seg.hop >= SR // 2):
             self.partial_busy, self.last_partial = True, now
