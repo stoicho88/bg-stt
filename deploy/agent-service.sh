@@ -53,8 +53,8 @@ install)
   pick_runner
   echo "Агент: $SCRIPT с $PY ($($PY --version 2>&1))"
   if [ "$SCRIPT" = agent_lite.py ]; then
-    command -v parec >/dev/null || command -v arecord >/dev/null || \
-      { echo "!! Няма нито parec (PulseAudio), нито arecord (ALSA) за запис"; exit 1; }
+    command -v parec >/dev/null || command -v arecord >/dev/null || ls /usr/lib/libasound.so.2* >/dev/null 2>&1 || \
+      echo "!! Внимание: няма parec, arecord, нито libasound – агентът няма да може да записва"
   fi
   [ -f "$AGENT/.env" ] || { cp "$AGENT/.env.example" "$AGENT/.env"; echo "Създаден .env – задай STT_SERVER_URL в $AGENT/.env"; }
   mkdir -p "$(dirname "$UNIT")"

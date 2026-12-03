@@ -26,7 +26,9 @@ SKIP = {"libc6", "libc-bin", "dpkg", "debconf", "debconf-2.0", "cdebconf", "addu
         "dbus-user-session", "default-dbus-session-bus", "dbus-session-bus", "sysvinit-utils",
         "procps", "x11-common", "tzdata", "mime-support", "ucf", "python3", "libpam-systemd",
         "libpam-runtime", "libpam-modules", "libpam-modules-bin", "libpam0g", "rtkit",
-        "libasound2", "libasound2-data"}
+        "libasound2", "libasound2-data",
+        # ALSA plugin за PulseAudio – не трябва на сървъра на PulseAudio, а влачи ffmpeg/cairo (~25 MB)
+        "libasound2-plugins"}
 
 
 def fetch(url):
@@ -118,11 +120,12 @@ def extract_deb(raw, out):
 
 
 def main():
+    import os
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="/opt/bg-bt")
     ap.add_argument("--arch", default="armhf")
-    ap.add_argument("--archive", default=ARCHIVE)
-    ap.add_argument("--security", default=SECURITY)
+    ap.add_argument("--archive", default=os.environ.get("DEB_ARCHIVE", ARCHIVE))
+    ap.add_argument("--security", default=os.environ.get("DEB_SECURITY", SECURITY))
     ap.add_argument("pkgs", nargs="*", default=TARGETS)
     a = ap.parse_args()
     out = Path(a.out)

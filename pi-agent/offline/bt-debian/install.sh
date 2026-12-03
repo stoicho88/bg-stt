@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Bluetooth слушалки на стара Arch ARM система (Pirintex) – с BlueZ/PulseAudio от Debian 10 (buster).
-# Всичко е в /opt/bg-bt; системата и pacman не се пипат. Нужен е интернет (archive.debian.org).
+# Всичко е в /opt/bg-bt; системата и pacman не се пипат. С opt-bg-bt.tar.gz до скрипта – без интернет,
+# иначе сваля от archive.debian.org.
 #   ./install.sh            – инсталира и пуска
 #   ./install.sh uninstall  – премахва напълно
 set -euo pipefail
@@ -22,8 +23,13 @@ if [ "${1:-}" = "uninstall" ]; then
   echo "Премахнато."; exit 0
 fi
 
-echo "== 1. Пакети от Debian buster → $B"
-python3 deb_bundle.py --out "$B"
+if [ -f opt-bg-bt.tar.gz ]; then
+  echo "== 1. Пакети от Debian buster → $B (от офлайн пакета)"
+  mkdir -p "$B" && tar xzf opt-bg-bt.tar.gz -C "$B"
+else
+  echo "== 1. Пакети от Debian buster → $B (сваляне – нужен е интернет)"
+  python3 deb_bundle.py --out "$B"
+fi
 
 echo "== 2. Обвивка (библиотеките на Debian само за тези програми)"
 cat > "$B/run.sh" <<RUN

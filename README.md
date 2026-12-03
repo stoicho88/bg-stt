@@ -99,7 +99,24 @@ python3 agent_lite.py                                # тест
 ./deploy/agent-service.sh install --root             # услуга (сама избира agent_lite.py)
 ```
 
-### Bluetooth слушалки на старо устройство – BlueZ/PulseAudio от Debian buster (препоръчително)
+### Изцяло офлайн пакет за Raspberry Pi на Pirintex (препоръчително)
+
+Един архив с всичко – лекият агент, Bluetooth (BlueZ/PulseAudio от Debian buster, вече свалени)
+и инсталатор. Сглобява се веднъж на компютър с интернет; на Pi-тата не трябва интернет.
+
+```bash
+# на компютъра с интернет
+cd pi-agent/offline && ./make-pirintex-package.sh          # → bg-stt-pirintex-offline.tar.gz
+scp bg-stt-pirintex-offline.tar.gz alarm@IP:~/
+# на всяко Pi (root)
+cd /home/alarm && tar xzf bg-stt-pirintex-offline.tar.gz && cd bg-stt-pirintex
+./install-all.sh --server ws://IP_НА_СЪРВЪРА:8000/ws/stt --station pi-2
+```
+Опции: `--no-bluetooth` (само агентът, USB микрофон през ALSA), `--feedback beep` (звукови
+сигнали; по подразбиране са изключени), `uninstall` (премахва всичко). Агентът е в
+`/opt/bg-stt-agent`, Bluetooth в `/opt/bg-bt`; съществуващ `.env` се запазва при обновяване.
+
+### Bluetooth слушалки на старо устройство – BlueZ/PulseAudio от Debian buster
 
 Старите пакети на Arch ARM за 2019 г. вече ги няма онлайн (tardis, alaa и хранилището на
 производителя са спрени). **Debian 10 buster** има същите glibc 2.28, BlueZ 5.50 и PulseAudio 12.2
