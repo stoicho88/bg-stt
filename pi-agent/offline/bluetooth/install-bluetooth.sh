@@ -5,10 +5,15 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 [ "$(id -u)" = 0 ] || { echo "Пусни като root"; exit 1; }
-echo "Пакет: $(cat BUILD)  |  устройство: $(uname -m)"
+echo "Пакет: $(cat BUILD 2>/dev/null || echo 'без пакети – само настройка')  |  устройство: $(uname -m)"
+
+for p in bluez bluez-utils pulseaudio pulseaudio-bluetooth; do
+  pacman -Q "$p" >/dev/null 2>&1 || [ -d pkgs ] || { echo "!! Липсва $p – инсталирай го (pacman -S --needed $p) или ползвай пакета с pkgs/"; exit 1; }
+done
 
 echo "== Пакети (само липсващите или по-старите – без връщане назад)"
 NEED=()
+shopt -s nullglob
 for f in pkgs/*.pkg.tar.*; do
   case "$f" in *.sig) continue ;; esac
   read -r name ver < <(pacman -Qp "$f" 2>/dev/null) || continue
