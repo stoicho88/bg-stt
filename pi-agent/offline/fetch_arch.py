@@ -49,6 +49,12 @@ def fetch(url: str) -> bytes:
 
 
 def open_db(raw: bytes) -> tarfile.TarFile:
+    head = raw[:200].lstrip().lower()
+    if head.startswith((b"<!doctype", b"<html", b"<?xml")) or b"<title" in head:
+        title = re.search(rb"<title>(.*?)</title>", raw[:4000], re.I | re.S)
+        raise ValueError("сървърът върна HTML страница вместо база"
+                         + (f" („{title.group(1).decode(errors='replace').strip()[:80]}“)" if title else "")
+                         + f", {len(raw)} байта")
     if raw[:4] == b"\x28\xb5\x2f\xfd":                     # zstd
         try:
             import zstandard
