@@ -1,6 +1,6 @@
 """
 Избор на микрофон през PulseAudio (`pactl`) – само стандартна библиотека (Python 3.7+).
-Ползва се от agent_lite.py. Приоритет: MIC_PRIORITY (по подразбиране usb,jack,internal,other).
+Ползва се от agent_lite.py. Приоритет: MIC_PRIORITY (по подразбиране bluetooth,usb,jack,internal,other).
 """
 import os
 import re
@@ -74,7 +74,10 @@ def classify(s):
 
 
 def _rank(kind):
-    pr = [p.strip() for p in os.getenv("MIC_PRIORITY", "bluetooth,usb,jack,internal,other").split(",") if p.strip()]
+    raw = re.split(r"\s+#", os.getenv("MIC_PRIORITY", "bluetooth,usb,jack,internal,other"))[0]
+    pr = [p.strip().lower() for p in raw.split(",") if p.strip()]
+    if "bluetooth" not in pr:               # стар .env без bluetooth – свързаните слушалки са с предимство
+        pr.insert(0, "bluetooth")
     return len(pr) - pr.index(kind) if kind in pr else 0
 
 
