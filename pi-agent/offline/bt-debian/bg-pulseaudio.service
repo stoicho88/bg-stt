@@ -1,0 +1,12 @@
+[Unit]
+Description=PulseAudio 12.2 от Debian (системен режим, Bluetooth слушалки)
+After=dbus.service bg-bluetooth.service sound.target
+Wants=bg-bluetooth.service
+
+[Service]
+ExecStart=@B@/run.sh @B@/usr/bin/pulseaudio --system --daemonize=no --disallow-exit --log-target=journal -n -F @B@/bg-system.pa --dl-search-path=@B@/usr/lib/pulse-12.2/modules
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

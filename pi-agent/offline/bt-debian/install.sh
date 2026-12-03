@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Bluetooth слушалки на стара Arch ARM система (Pirintex) – с BlueZ/PulseAudio от Debian 10 (buster).
+# Всичко е в /opt/bg-bt; системата и pacman не се пипат. Нужен е интернет (archive.debian.org).
+#   ./install.sh            – инсталира и пуска
+#   ./install.sh uninstall  – премахва напълно
+set -euo pipefail
+cd "$(dirname "$0")"
+[ "$(id -u)" = 0 ] || { echo "Пусни като root"; exit 1; }
+B=/opt/bg-bt
+LIBS="$B/lib/arm-linux-gnueabihf:$B/usr/lib/arm-linux-gnueabihf:$B/usr/lib/arm-linux-gnueabihf/pulseaudio"
+
+if [ "${1:-}" = "uninstall" ]; then
+  systemctl disable --now bg-pulseaudio bg-bluetooth 2>/dev/null || true
+  rm -f /etc/systemd/system/bg-pulseaudio.service /etc/systemd/system/bg-bluetooth.service \
+        /etc/systemd/system/bg-stt-agent.service.d/pulse.conf /usr/local/bin/bluetoothctl \
+        /etc/dbus-1/system.d/bg-bt-bluetooth.conf /etc/dbus-1/system.d/bg-stt-pulseaudio-bluetooth.conf
+  rm -rf "$B"
+  systemctl daemon-reload; systemctl reload dbus 2>/dev/null || true
+  systemctl restart bg-stt-agent 2>/dev/null || true
+  echo "Премахнато."; exit 0
+fi
+
+echo "== 1. Пакети от Debian buster → $B"
+python3 deb_bundle.py --out "$B"
+
+echo "== 2. Обвивка (библиотеките на Debian само за тези програми)"
+cat > "$B/run.sh" <<RUN
+#!/bin/sh
+export LD_LIBRARY_PATH="$LIBS"
+exec "\$@"
+RUN
+chmod +x "$B/run.sh"
+missing=$(for f in "$B/usr/lib/bluetooth/bluetoothd" "$B/usr/bin/bluetoothctl" "$B/usr/bin/pulseaudio"; do
+  LD_LIBRARY_PATH="$LIBS" ldd "$f" 2>/dev/null | grep "not found" || true; done | sort -u)
+if [ -n "$missing" ]; then echo "!! Липсващи библиотеки:"; echo "$missing"; exit 1; fi
+echo "   всички библиотеки са налице"
+"$B/run.sh" "$B/usr/bin/bluetoothctl" --version || true
+"$B/run.sh" "$B/usr/bin/pulseaudio" --version || true
+
+echo "== 3. bluetoothctl в PATH (за агента)"
+cat > /usr/local/bin/bluetoothctl <<W
+#!/bin/sh
+exec $B/run.sh $B/usr/bin/bluetoothctl "\$@"
+W
+chmod +x /usr/local/bin/bluetoothctl
+
+echo "== 4. Потребители, D-Bus, настройки"
+getent group bluetooth >/dev/null || groupadd -r bluetooth
+getent group pulse-access >/dev/null || groupadd -r pulse-access
+id pulse >/dev/null 2>&1 || useradd -r -d /run/pulse -s /usr/bin/nologin -G audio,bluetooth,lp pulse
+usermod -a -G audio,bluetooth,lp pulse 2>/dev/null || true
+cp "$B/etc/dbus-1/system.d/bluetooth.conf" /etc/dbus-1/system.d/bg-bt-bluetooth.conf
+cp pulseaudio-dbus.conf /etc/dbus-1/system.d/bg-stt-pulseaudio-bluetooth.conf
+mkdir -p /etc/bluetooth /var/lib/bluetooth
+[ -f /etc/bluetooth/main.conf ] || cp "$B/etc/bluetooth/main.conf" /etc/bluetooth/main.conf
+grep -q '^AutoEnable=true' /etc/bluetooth/main.conf || {
+  grep -q '^\[Policy\]' /etc/bluetooth/main.conf && sed -i '/^\[Policy\]/a AutoEnable=true' /etc/bluetooth/main.conf \
+    || printf '\n[Policy]\nAutoEnable=true\n' >> /etc/bluetooth/main.conf; }
+sed "s|@B@|$B|g" bg-system.pa > "$B/bg-system.pa"
+rfkill unblock bluetooth || true
+
+echo "== 5. Услуги"
+sed "s|@B@|$B|g" bg-bluetooth.service > /etc/systemd/system/bg-bluetooth.service
+sed "s|@B@|$B|g" bg-pulseaudio.service > /etc/systemd/system/bg-pulseaudio.service
+mkdir -p /etc/systemd/system/bg-stt-agent.service.d
+cp agent-pulse.conf /etc/systemd/system/bg-stt-agent.service.d/pulse.conf
+systemctl daemon-reload
+systemctl reload dbus 2>/dev/null || true
+systemctl enable --now bg-bluetooth
+sleep 2
+systemctl enable --now bg-pulseaudio
+sleep 3
+systemctl restart bg-stt-agent 2>/dev/null || true
+
+echo; echo "== Проверка"
+systemctl is-active bg-bluetooth bg-pulseaudio || true
+printf 'show\nquit\n' | bluetoothctl 2>/dev/null | grep -E "Controller|Powered" || echo "!! bluetoothctl не вижда адаптера"
+PULSE_SERVER=unix:/run/pulse/native pactl info 2>/dev/null | grep -E "Server (Name|Version)" || echo "!! PulseAudio не отговаря"
+echo
+echo "Готово. Лог: journalctl -u bg-bluetooth -u bg-pulseaudio -n 50"
+echo "Сдвояване – от интерфейса („Търси слушалки“) или: bluetoothctl → scan on → pair MAC → trust MAC → connect MAC"
+echo "Премахване: ./install.sh uninstall"

@@ -1,0 +1,16 @@
+# bg-stt: PulseAudio в системен режим – USB/вградени карти + Bluetooth слушалки (HSP)
+load-module module-device-restore
+load-module module-stream-restore
+load-module module-card-restore
+.ifexists module-udev-detect.so
+load-module module-udev-detect
+.else
+load-module module-detect
+.endif
+load-module module-bluetooth-policy
+load-module module-bluetooth-discover headset=native
+load-module module-native-protocol-unix auth-anonymous=1
+load-module module-default-device-restore
+load-module module-always-sink
+load-module module-suspend-on-idle
+load-module module-position-event-sounds

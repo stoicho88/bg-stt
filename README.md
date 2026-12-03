@@ -99,7 +99,25 @@ python3 agent_lite.py                                # тест
 ./deploy/agent-service.sh install --root             # услуга (сама избира agent_lite.py)
 ```
 
-### Bluetooth слушалки на старо устройство (без интернет)
+### Bluetooth слушалки на старо устройство – BlueZ/PulseAudio от Debian buster (препоръчително)
+
+Старите пакети на Arch ARM за 2019 г. вече ги няма онлайн (tardis, alaa и хранилището на
+производителя са спрени). **Debian 10 buster** има същите glibc 2.28, BlueZ 5.50 и PulseAudio 12.2
+и ги пази завинаги в `archive.debian.org` (armhf = armv7h). `pi-agent/offline/bt-debian/`
+ги сваля на самото устройство (нужен е интернет) в **отделна папка `/opt/bg-bt`** – системата и
+pacman не се пипат, всичко е обратимо.
+
+```bash
+scp -r pi-agent/offline/bt-debian alarm@IP:~/          # от компютъра
+# на устройството (root) – ПРЕДИ ТОВА копие на SD картата
+cd /home/alarm/bt-debian && ./install.sh               # сваляне + услуги bg-bluetooth, bg-pulseaudio
+./install.sh uninstall                                 # премахване напълно
+```
+Програмите на Debian вървят с `run.sh`, който подава техните библиотеки само на тях
+(`LD_LIBRARY_PATH`); `bluetoothctl` е обвит в `/usr/local/bin`, агентът ползва PulseAudio през
+`/run/pulse/native`.
+
+### Bluetooth слушалки на старо устройство – пакети на Arch (ако все още ги има някъде)
 
 **Препоръчително – по адресите от pacman на устройството.** Pacman решава зависимостите по своите
 бази (хранилището на производителя, напр. `repo.pirintex.com`) без интернет; компютърът само сваля:
