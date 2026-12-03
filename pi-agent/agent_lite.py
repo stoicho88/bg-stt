@@ -360,8 +360,9 @@ class Agent:
         self.muted = False
         self.ptt = False
         self.fb = Feedback()
-        self.use_pulse = pulse_available() and bool(
-            shutil.which("parec") or shutil.which("parecord") or shutil.which("pacat"))
+        self.use_pulse = False
+        self._pulse_checked = 0.0
+        self._refresh_pulse(force=True)
         self.rec_proc = None
         self.last_level = 0.0
         self.bt_enabled = BLUETOOTH != "off" and bt_ctl.available()
@@ -390,8 +391,28 @@ class Agent:
                 self.clients.discard(c)
 
     # ------------------------------------------------------------ микрофон
+    def _refresh_pulse(self, force=False):
+        """PulseAudio може да тръгне след агента (boot, рестарт) – проверяваме пак на ~5 сек."""
+        if self.use_pulse:
+            return True
+        now = time.monotonic()
+        if not force and now - self._pulse_checked < 5:
+            return False
+        self._pulse_checked = now
+        ok = pulse_available() and bool(
+            shutil.which("parec") or shutil.which("parecord") or shutil.which("pacat"))
+        if ok:
+            self.use_pulse = True
+            if not force:
+                log.info("PulseAudio вече е достъпен – превключвам към него")
+            if shutil.which("paplay"):
+                self.fb.player = ["paplay", "--raw", "--rate=16000", "--format=s16le",
+                                  "--channels=1", "--latency-msec=100"]
+        return ok
+
     def _recorder(self):
         """(команда, етикет, вид, ключ) – parec (PulseAudio) или arecord (ALSA)."""
+        self._refresh_pulse()
         c = pulse_choose(MIC_DEVICE) if self.use_pulse else None
         if self.use_pulse and c is None and not shutil.which("arecord") and alsa_ctypes.available():
             if not getattr(self, "_warned_pulse", False):
@@ -464,7 +485,7 @@ class Agent:
                                 if alsa_ctypes.snapshot() != snap:          # USB включен/изваден
                                     log.info("Промяна в звуковите карти – превключвам")
                                     break
-                                if self.use_pulse:                          # напр. свързани BT слушалки
+                                if self._refresh_pulse():                   # напр. свързани BT слушалки
                                     c = await loop.run_in_executor(None, pulse_choose, MIC_DEVICE)
                                     if c is not None:
                                         log.info("PulseAudio вече вижда микрофон (%s) – превключвам", c["label"])
