@@ -68,6 +68,8 @@
     next()    { this._send({ type: "next" }); }    // ново изделие (ако текущото има записи)
     del()     { this._send({ type: "delete" }); }  // изтрий последния запис
     move(dir) { this._send({ type: "move", dir: dir < 0 ? -1 : 1 }); }  // маркер напред (1) / назад (-1)
+    pause()   { this._send({ type: "pause" }); }   // пауза: командите не се изпълняват (микрофонът слуша за „продължи“)
+    resume()  { this._send({ type: "resume" }); }  // продължи
     select(key) { this._send({ type: "select", key: key }); }        // маркер върху стойност (клик)
   }
   global.SttClient = SttClient;

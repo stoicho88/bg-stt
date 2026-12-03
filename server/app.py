@@ -187,6 +187,7 @@ class Segmenter:
 
 # ----------------------------------------------------------------------- Session
 CURSORS: dict[str, str | None] = {}   # станция → маркирана стойност (ключ на команда)
+PAUSED: dict[str, bool] = {}          # станция → на пауза (командите не се изпълняват, освен „продължи“)
 
 
 class Session:
@@ -222,6 +223,12 @@ class Session:
 
     async def deliver_final(self, seg_id: int, text: str, duration: float, latency: float) -> None:
         cmd = ENG.commands.match(text) if text else None
+        if PAUSED.get(self.station) and ENG.store is not None:
+            if cmd is not None and cmd.id == "resume":
+                await self.send({"type": "command", "seg": seg_id, **self._cmd_out(cmd)})
+                await self._apply(cmd)
+            log.info("[%s] (пауза) %r → %s", self.station, text, "продължи" if cmd and cmd.id == "resume" else "пренебрегнато")
+            return
         latency = round(latency, 3)
         await self.send({"type": "final", "seg": seg_id, "text": text if settings.send_text else "",
                          "duration": duration, "latency": latency, "command": cmd.id if cmd else None})
@@ -280,7 +287,13 @@ class Session:
     def state(self, event: str, key: str | None = None) -> dict:
         st = ENG.store
         return ENG.commands.state(st.current_values(self.station), st.garment(self.station), event, key,
-                                  st.entries(self.station), self.station, self.cursor)
+                                  st.entries(self.station), self.station, self.cursor,
+                                  PAUSED.get(self.station, False))
+
+    async def _pause(self, on: bool) -> None:
+        PAUSED[self.station] = on
+        log.info("[%s] %s", self.station, "пауза" if on else "продължава")
+        await self.send(self.state("pause" if on else "resume"))
 
     def _set(self, key: str, value: float, text: str) -> None:
         st = ENG.store
@@ -303,6 +316,9 @@ class Session:
             self.cursor = None                               # → първата стойност
             event = "next"
             log.info("[%s] ново изделие №%d", self.station, g)
+        elif cmd.id in ("pause", "resume"):
+            await self._pause(cmd.id == "pause")
+            return
         elif cmd.id in ("forward", "back"):
             self.cursor = ENG.commands.move(self.cursor, 1 if cmd.id == "forward" else -1)
             key, event = self.cursor, "move"
@@ -363,12 +379,15 @@ class Session:
     async def on_control(self, msg: dict) -> None:
         t = msg.get("type")
         # управление на изделието от страницата (диалогът) – работи и с двата двигателя
-        if t in ("state", "next", "delete", "move", "select") and ENG.store is not None:
-            if t == "state":
+        if t in ("state", "next", "delete", "move", "select", "pause", "resume") and ENG.store is not None:
+            if t in ("pause", "resume"):                   # бутон Пауза / Продължи на страницата
+                await self._pause(t == "pause")
+            elif t == "state":
                 await self.send(self.state("init"))
             elif t == "next":
                 g = ENG.store.next_garment(self.station, only_if_used=True)
                 self.cursor = None
+                PAUSED[self.station] = False                 # нов диалог/изделие – без пауза
                 log.info("[%s] изделие №%d (от страницата)", self.station, g)
                 await self.send(self.state("next"))
             elif t == "move":                                # {"type":"move","dir":1|-1}

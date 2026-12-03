@@ -683,7 +683,7 @@ class Agent:
                     await self.to_server({"type": "flush"})
                 elif t == "unmute":
                     self.muted = False
-                elif t in ("flush", "state", "next", "delete", "move", "select"):
+                elif t in ("flush", "state", "next", "delete", "move", "select", "pause", "resume"):
                     await self.to_server({"type": t})
                 elif t and t.startswith("bt_"):
                     asyncio.ensure_future(self.bt_command(m))       # не блокира страницата

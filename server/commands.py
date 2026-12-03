@@ -341,6 +341,19 @@ class CommandMatcher:
         out += ["половина", "цяло", "сантиметра"]
         return list(dict.fromkeys(out))
 
+    def legend(self) -> list[dict]:
+        """Легенда за интерфейса: какво да се каже → какво прави (от commands.json)."""
+        if not self.enabled:
+            return []
+        unit = (self.value_cfg or {}).get("unit", "")
+        out = [{"say": f"{c['label'].lower()} 12,5", "does": f"{c['label']} = 12,5 {unit}".strip()}
+               for c in self.commands]
+        if self.bare_value:
+            out.append({"say": "само число, напр. „дванайсет и половина“", "does": "Записва в маркираната стойност"})
+        for aid, a in self._raw_actions.items():
+            out.append({"say": a.get("say") or " / ".join(a["words"][:2]), "does": a.get("label", aid), "id": aid})
+        return out
+
     # ---- маркер (курсор) върху стойностите: „напред“ / „назад“ / само число
     def move(self, cursor: str | None, step: int) -> str | None:
         if not self.order:
@@ -388,7 +401,8 @@ class CommandMatcher:
         return m
 
     def state(self, values: dict[str, float], garment: int, event: str, key: str | None,
-              entries: list[dict] | None = None, station: str = "", cursor: str | None = None) -> dict:
+              entries: list[dict] | None = None, station: str = "", cursor: str | None = None,
+              paused: bool = False) -> dict:
         """Текущото изделие: стойности по команди + разлики (a − b)."""
         labels = {c["id"]: c["label"] for c in self.commands}
         diffs = []
@@ -403,7 +417,8 @@ class CommandMatcher:
                             for i, e in enumerate(entries or [])],
                 "values": {c["id"]: {"label": labels[c["id"]], "value": values.get(c["id"])} for c in self.commands},
                 "diffs": diffs, "complete": all(c["id"] in values for c in self.commands),
-                "cursor": cursor, "cursor_label": self.labels.get(cursor, ""), "order": self.order}
+                "cursor": cursor, "cursor_label": self.labels.get(cursor, ""), "order": self.order,
+                "paused": paused, "legend": self.legend()}
 
     def _best(self, slot: str, tokens: list[str]) -> tuple[str | None, float, str]:
         """Най-добрата стойност за слота; при равенство печели по-късната дума (поправка в речта)."""
