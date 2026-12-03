@@ -23,7 +23,7 @@ cp "$AG"/{agent_lite.py,alsa_ctypes.py,bt_ctl.py,pulse_select.py,settings.py,.en
 cp "$ROOT/deploy/agent-service.sh" "$P/agent/deploy/"
 cp "$ROOT/frontend/"* "$P/agent/frontend/"
 
-cp install-all.sh "$P/"
+cp install-all.sh onboard-bt.sh "$P/"
 (cd "$ROOT" && git log -1 --format='%h %ci' 2>/dev/null || date) > "$P/VERSION"
 tar czf bg-stt-pirintex-offline.tar.gz -C "$TMP" bg-stt-pirintex
 echo

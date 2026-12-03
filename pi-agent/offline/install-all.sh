@@ -3,6 +3,7 @@
 #
 #   ./install-all.sh --server ws://192.168.2.214:8000/ws/stt --station pi-2
 #   ./install-all.sh --server … --station … --no-bluetooth     # само агентът (USB микрофон през ALSA)
+#   ./install-all.sh … --usb-bt          # само USB Bluetooth донгъл (изключва вградения; нужен е рестарт)
 #   ./install-all.sh … --feedback beep                          # звукови сигнали (по подразбиране: off)
 #   ./install-all.sh uninstall                                   # премахва всичко
 set -euo pipefail
@@ -10,12 +11,13 @@ cd "$(dirname "$0")"
 HERE=$(pwd)
 [ "$(id -u)" = 0 ] || { echo "Пусни като root"; exit 1; }
 AGENT_DIR=/opt/bg-stt-agent
-SERVER=""; STATION=""; BT=1; FEEDBACK=off
+SERVER=""; STATION=""; BT=1; FEEDBACK=off; USBBT=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --server) SERVER=$2; shift 2 ;;
     --station) STATION=$2; shift 2 ;;
     --no-bluetooth) BT=0; shift ;;
+    --usb-bt) USBBT=1; shift ;;
     --feedback) FEEDBACK=$2; shift 2 ;;
     uninstall)
       [ -x "$AGENT_DIR/deploy/agent-service.sh" ] && "$AGENT_DIR/deploy/agent-service.sh" uninstall --root || true
@@ -45,6 +47,7 @@ grep -E "^(STT_SERVER_URL|STATION_ID|FEEDBACK)=" "$AGENT_DIR/.env"
 if [ "$BT" = 1 ]; then
   echo; echo "######## Bluetooth (BlueZ + PulseAudio от Debian, /opt/bg-bt)"
   (cd bluetooth && ./install.sh)
+  [ "$USBBT" = 1 ] && "$HERE/onboard-bt.sh" off
 else
   setenv BLUETOOTH off
 fi
@@ -60,4 +63,5 @@ done
 journalctl -u bg-stt-agent -n 8 --no-pager -o cat 2>/dev/null | grep -E "Лек агент|Микрофон|Свързан|Bluetooth|не е достъпен" || true
 echo
 echo "Готово. Лог на агента: journalctl -u bg-stt-agent -f"
+[ "$USBBT" = 1 ] && echo "!! Вграденият Bluetooth е изключен – рестартирай (reboot), за да остане само донгълът."
 echo "Промяна на настройките: nano $AGENT_DIR/.env && systemctl restart bg-stt-agent"
