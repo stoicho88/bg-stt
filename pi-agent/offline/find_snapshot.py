@@ -34,14 +34,18 @@ def main():
         if len(parts) == 2:
             have[parts[0]] = parts[1]
     cache = {}
+    errors = []
 
     def score(day):
         date = day.strftime("%Y/%m/%d")
         if date not in cache:
             try:
                 pkgs = parse_db(open_db(fetch(f"{a.archive}/{date}/{a.arch}/core/core.db")), "core")
-            except Exception:  # noqa: BLE001 – липсваща дата в архива
+            except Exception as e:  # noqa: BLE001 – липсваща дата в архива
                 cache[date] = None
+                errors.append(f"{date}: {e}")
+                if len(errors) <= 3:
+                    print(f"  {date}: {e}", flush=True)
                 return None
             common = [p for p in pkgs if p["name"] in have]
             cache[date] = (sum(1 for p in common if have[p["name"]] == p["version"]), len(common))
@@ -73,7 +77,8 @@ def main():
     if best:
         best = (best[0].strftime("%Y/%m/%d"), best[1], best[2])
     if not best:
-        raise SystemExit("Архивът не отговаря")
+        raise SystemExit("Архивът не отговаря. Първа грешка: " + (errors[0] if errors else "?") +
+                         "\nПровери: curl -I " + a.archive + "/2019/03/01/" + a.arch + "/core/core.db")
     print(f"\nНай-добра дата: {best[0]} ({best[1]}/{best[2]} пакета от core съвпадат)")
     print(best[0])
 

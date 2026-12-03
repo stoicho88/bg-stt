@@ -23,7 +23,9 @@ done
 
 if [ -z "$DATE" ]; then
   echo "== Търся датата в архива, която съвпада с устройството (може да отнеме минута)…"
-  DATE=$("$PY" find_snapshot.py "$INST" --arch "$ARCH" --archive "$ARCHIVE" | tail -1)
+  "$PY" find_snapshot.py "$INST" --arch "$ARCH" --archive "$ARCHIVE" | tee /tmp/bg-stt-snapshot.log >&2
+  DATE=$(tail -1 /tmp/bg-stt-snapshot.log)
+  [[ "$DATE" =~ ^[0-9]{4}/[0-9]{2}/[0-9]{2}$ ]] || exit 1
 fi
 echo "== Дата: $DATE"
 
