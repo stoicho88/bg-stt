@@ -62,7 +62,7 @@ def controllers():
     return out
 
 
-_SEL = {"t": 0.0, "c": None}
+_SEL = {"t": None, "c": None}
 
 
 def _strict():
@@ -73,7 +73,7 @@ def _strict():
 def selected():
     """Избраният контролер според BT_CONTROLLER (кеш 10 сек – донгълът може да се включи/извади)."""
     now = time.monotonic()
-    if now - _SEL["t"] < 10:
+    if _SEL["t"] is not None and now - _SEL["t"] < 10:
         return _SEL["c"]
     want = os.getenv("BT_CONTROLLER", "auto").strip().lower()
     cs = controllers()               # и без MAC (busctl/dbus-send може да липсват) – при 1 контролер не трябва
@@ -113,7 +113,7 @@ def run(cmds, timeout=40):
 
 
 def controllers_cache():
-    if _SEL["t"] == 0.0:
+    if _SEL["t"] is None:
         selected()
     return _CS["list"] if _CS["list"] is not None else []
 
