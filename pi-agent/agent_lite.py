@@ -392,8 +392,12 @@ class Agent:
     # ------------------------------------------------------------ микрофон
     def _recorder(self):
         """(команда, етикет, вид, ключ) – parec (PulseAudio) или arecord (ALSA)."""
-        if self.use_pulse:
-            c = pulse_choose(MIC_DEVICE)
+        c = pulse_choose(MIC_DEVICE) if self.use_pulse else None
+        if self.use_pulse and c is None and not shutil.which("arecord") and alsa_ctypes.available():
+            if not getattr(self, "_warned_pulse", False):
+                log.warning("PulseAudio не вижда микрофон – записвам директно през ALSA")
+                self._warned_pulse = True
+        elif self.use_pulse:
             if c is None:
                 raise RuntimeError("PulseAudio не вижда микрофон")
             pulse_set_default_sink(c["source"])
@@ -460,6 +464,11 @@ class Agent:
                                 if alsa_ctypes.snapshot() != snap:          # USB включен/изваден
                                     log.info("Промяна в звуковите карти – превключвам")
                                     break
+                                if self.use_pulse:                          # напр. свързани BT слушалки
+                                    c = await loop.run_in_executor(None, pulse_choose, MIC_DEVICE)
+                                    if c is not None:
+                                        log.info("PulseAudio вече вижда микрофон (%s) – превключвам", c["label"])
+                                        break
                             elif self.use_pulse:
                                 c = await loop.run_in_executor(None, pulse_choose, MIC_DEVICE)
                                 if c is None or c["key"] != key:
