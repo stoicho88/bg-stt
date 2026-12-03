@@ -373,6 +373,11 @@ CHROME_LOCAL=1                      # разпознаване на машина
 `bt_pair` / `bt_connect` / `bt_disconnect` / `bt_remove` с `mac`, `bt_power` с `on`;
 грешки – `{"type":"bt_error","message"}`.
 
+**USB Bluetooth донгъл:** `BT_CONTROLLER=auto` (по подразбиране) ползва USB донгъла, ако е включен,
+иначе вградения Bluetooth; `usb` | `onboard` | `hci1` | MAC – изрично. `status.bt.controller =
+{hci, mac, usb, name}`. Сдвояването е за всеки контролер поотделно – след смяна слушалките се сдвояват
+наново. За да не пречи вграденият: `dtoverlay=pi3-disable-bt` в `/boot/config.txt` (Pi 3).
+
 **Управление от страницата** (през агента): `{"type":"state"}` – покажи текущото изделие;
 `{"type":"next"}` – ново изделие (само ако текущото има записи); `{"type":"delete"}` – изтрий
 последния запис; `{"type":"move","dir":1|-1}` – маркер напред/назад;

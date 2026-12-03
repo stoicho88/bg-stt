@@ -6,7 +6,11 @@
     scan(12)              → [{mac, name}] – намерени (несдвоени) устройства
     pair(mac)             → сдвояване + доверие + свързване (слушалки без PIN – NoInputNoOutput)
     connect / disconnect / remove(mac), power(True|False)
+
+Контролер (BT_CONTROLLER): auto (USB донгъл, ако има, иначе вградения) | usb | onboard | hci1 | MAC.
+Всички команди минават през `select <MAC>` на избрания контролер.
 """
+import os
 import re
 import shutil
 import subprocess
@@ -20,8 +24,71 @@ def available():
     return shutil.which("bluetoothctl") is not None
 
 
+def _adapter_mac(hci):
+    """MAC на hciN през D-Bus (busctl от systemd или dbus-send)."""
+    cmds = [["busctl", "get-property", "org.bluez", "/org/bluez/" + hci, "org.bluez.Adapter1", "Address"],
+            ["dbus-send", "--system", "--print-reply", "--dest=org.bluez", "/org/bluez/" + hci,
+             "org.freedesktop.DBus.Properties.Get", "string:org.bluez.Adapter1", "string:Address"]]
+    for c in cmds:
+        if not shutil.which(c[0]):
+            continue
+        try:
+            out = subprocess.run(c, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                 universal_newlines=True, timeout=3).stdout
+        except Exception:  # noqa: BLE001
+            continue
+        m = re.search(MAC, out, re.I)
+        if m:
+            return m.group(1).upper()
+    return None
+
+
+def controllers():
+    """[{hci, mac, usb, name}] от /sys/class/bluetooth; usb=True за USB донгъл."""
+    out = []
+    base = "/sys/class/bluetooth"
+    try:
+        names = sorted(n for n in os.listdir(base) if re.match(r"^hci\d+$", n))
+    except OSError:
+        return out
+    for hci in names:
+        try:
+            dev = os.path.realpath(os.path.join(base, hci, "device"))
+        except OSError:
+            dev = ""
+        usb = "/usb" in dev
+        out.append({"hci": hci, "mac": _adapter_mac(hci), "usb": usb,
+                    "name": "USB донгъл" if usb else "вграден"})
+    return out
+
+
+_SEL = {"t": 0.0, "c": None}
+
+
+def selected():
+    """Избраният контролер според BT_CONTROLLER (кеш 10 сек – донгълът може да се включи/извади)."""
+    now = time.monotonic()
+    if now - _SEL["t"] < 10:
+        return _SEL["c"]
+    want = os.getenv("BT_CONTROLLER", "auto").strip().lower()
+    cs = [c for c in controllers() if c["mac"]]
+    _CS["list"] = cs
+    pick = None
+    if want in ("", "auto", "usb"):
+        pick = next((c for c in cs if c["usb"]), None) or (cs[0] if cs and want != "usb" else None)
+    elif want in ("onboard", "internal", "uart"):
+        pick = next((c for c in cs if not c["usb"]), None)
+    else:
+        pick = next((c for c in cs if want in (c["hci"], c["mac"].lower())), None)
+    _SEL.update(t=now, c=pick)
+    return pick
+
+
 def run(cmds, timeout=40):
     """cmds: [(команда, секунди изчакване след нея)] → изходът без цветови кодове."""
+    sel = selected()
+    if sel and len(controllers_cache()) > 1:
+        cmds = [("select " + sel["mac"], 0.3)] + list(cmds)
     p = subprocess.Popen(["bluetoothctl"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, universal_newlines=True)
     try:
@@ -36,6 +103,15 @@ def run(cmds, timeout=40):
         p.kill()
         out = p.communicate()[0] or ""
     return ANSI.sub("", out)
+
+
+def controllers_cache():
+    if _SEL["t"] == 0.0:
+        selected()
+    return _CS["list"] if _CS["list"] is not None else []
+
+
+_CS = {"list": None}
 
 
 def _devices(out):
@@ -80,12 +156,15 @@ def paired_devices():
 
 def status():
     if not available():
-        return {"available": False, "powered": False, "devices": []}
+        return {"available": False, "powered": False, "devices": [], "controller": None, "controllers": 0}
     out = run([("show", 0.6)])
     powered = bool(re.search(r"^\s*Powered:\s*yes", out, re.M))
     controller = bool(re.search(r"Controller " + MAC, out, re.I))
     devs = [info(mac) for mac in paired_devices()] if controller else []
-    return {"available": controller, "powered": powered, "devices": devs}
+    sel = selected()
+    return {"available": controller, "powered": powered, "devices": devs,
+            "controller": {"hci": sel["hci"], "mac": sel["mac"], "usb": sel["usb"], "name": sel["name"]} if sel else None,
+            "controllers": len(controllers_cache())}
 
 
 def power(on=True):
