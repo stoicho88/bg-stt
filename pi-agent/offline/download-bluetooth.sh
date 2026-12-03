@@ -19,20 +19,8 @@ ARCH=${ARCH_REPO:-armv7h}
 ARCHIVE=${ARCHIVE:-http://tardis.tiny-vps.com/aarm/repos}
 if [ "${1:-}" = "--urls" ]; then
   URLS=$(realpath "${2:?подай bt-urls.txt}")
-  rm -rf bt-pkgs && mkdir -p bt-pkgs
-  n=0; fail=0
-  while read -r url; do
-    case "$url" in http*://*) ;; *) continue ;; esac
-    f="bt-pkgs/$(basename "$url")"
-    if curl -fsSL -m 120 -o "$f" "$url"; then
-      n=$((n+1)); echo "  ↓ $(basename "$url")"
-      curl -fsSL -m 30 -o "$f.sig" "$url.sig" 2>/dev/null || rm -f "$f.sig"
-    else
-      fail=$((fail+1)); echo "  !! $url"
-    fi
-  done < "$URLS"
-  [ "$fail" = 0 ] || { echo "!! $fail пакета не се свалиха – провери достъпа до сървъра"; exit 1; }
-  [ "$n" -gt 0 ] || { echo "!! Списъкът е празен – всичко вече е инсталирано?"; exit 1; }
+  rm -rf bt-pkgs
+  python3 fetch_urls.py "$URLS" bt-pkgs || exit 1
   DATE="pacman-urls"
   SKIP_FETCH=1
 fi
