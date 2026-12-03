@@ -101,8 +101,20 @@ python3 agent_lite.py                                # тест
 
 ### Bluetooth слушалки на старо устройство (без интернет)
 
-На стара система (Arch ARM 2019, pacman 5.1) пакетите се вземат от **архива на Arch Linux ARM**
-(`tardis.tiny-vps.com/aarm`) от датата, която съвпада с инсталираните версии (`.pkg.tar.xz`).
+**Препоръчително – по адресите от pacman на устройството.** Pacman решава зависимостите по своите
+бази (хранилището на производителя, напр. `repo.pirintex.com`) без интернет; компютърът само сваля:
+
+```bash
+# на устройството
+pacman -Sp --print-format '%l' bluez bluez-utils pulseaudio pulseaudio-bluetooth > /home/alarm/bt-urls.txt
+# на компютъра с интернет
+cd pi-agent/offline
+scp alarm@IP:/home/alarm/bt-urls.txt .
+./download-bluetooth.sh --urls bt-urls.txt      # → bg-stt-bluetooth-offline.tar.gz
+```
+
+**Алтернатива – архивът на Arch Linux ARM** (`tardis.tiny-vps.com/aarm` е изключен на 2 юни 2026 г.;
+скриптът работи с всеки архив със същата структура – `ARCHIVE=…`):
 
 ```bash
 # 1) на устройството

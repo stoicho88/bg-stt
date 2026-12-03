@@ -10,6 +10,7 @@ echo "Пакет: $(cat BUILD)  |  устройство: $(uname -m)"
 echo "== Пакети (само липсващите или по-старите – без връщане назад)"
 NEED=()
 for f in pkgs/*.pkg.tar.*; do
+  case "$f" in *.sig) continue ;; esac
   read -r name ver < <(pacman -Qp "$f" 2>/dev/null) || continue
   have=$(pacman -Q "$name" 2>/dev/null | awk '{print $2}' || true)
   if [ -z "$have" ]; then NEED+=("$f"); echo "  + $name $ver"
