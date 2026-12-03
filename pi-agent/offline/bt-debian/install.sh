@@ -75,7 +75,19 @@ if [ ! -e /usr/share/pulseaudio/alsa-mixer ]; then
   mkdir -p /usr/share/pulseaudio
   ln -s "$B/usr/share/pulseaudio/alsa-mixer" /usr/share/pulseaudio/alsa-mixer
 fi
-rfkill unblock bluetooth || true
+# вграденият Bluetooth изключен (onboard-bt.sh off / dtoverlay=disable-bt) → включваме само USB донглите
+if grep -qE '^\s*dtoverlay=(pi3-)?disable-bt' /boot/config.txt 2>/dev/null; then
+  for r in /sys/class/rfkill/rfkill*; do
+    [ "$(cat "$r/type" 2>/dev/null)" = bluetooth ] || continue
+    case "$(readlink -f "$r/device/device" 2>/dev/null)" in
+      *usb*) echo 0 > "$r/soft" 2>/dev/null || true ;;
+      *)     echo 1 > "$r/soft" 2>/dev/null || true ;;
+    esac
+  done
+  echo "Вграденият Bluetooth е изключен (dtoverlay) – ползва се само USB донгъл"
+else
+  rfkill unblock bluetooth || true
+fi
 
 echo "== 5. Услуги"
 sed "s|@B@|$B|g" bg-bluetooth.service > /etc/systemd/system/bg-bluetooth.service

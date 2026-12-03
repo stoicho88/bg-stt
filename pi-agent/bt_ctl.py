@@ -65,6 +65,11 @@ def controllers():
 _SEL = {"t": 0.0, "c": None}
 
 
+def _strict():
+    """BT_CONTROLLER е зададен изрично (не auto) – само той, без резервен контролер."""
+    return os.getenv("BT_CONTROLLER", "auto").strip().lower() not in ("", "auto")
+
+
 def selected():
     """Избраният контролер според BT_CONTROLLER (кеш 10 сек – донгълът може да се включи/извади)."""
     now = time.monotonic()
@@ -87,6 +92,8 @@ def selected():
 def run(cmds, timeout=40):
     """cmds: [(команда, секунди изчакване след нея)] → изходът без цветови кодове."""
     sel = selected()
+    if sel is None and _strict():
+        return ""                    # изрично usb/hci/MAC, а няма такъв – не пипаме вградения (по подразбиране)
     if sel and len(controllers_cache()) > 1:
         cmds = [("select " + sel["mac"], 0.3)] + list(cmds)
     p = subprocess.Popen(["bluetoothctl"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -157,6 +164,9 @@ def paired_devices():
 def status():
     if not available():
         return {"available": False, "powered": False, "devices": [], "controller": None, "controllers": 0}
+    if selected() is None and _strict():
+        return {"available": False, "powered": False, "devices": [], "controller": None,
+                "controllers": len(controllers_cache())}
     out = run([("show", 0.6)])
     powered = bool(re.search(r"^\s*Powered:\s*yes", out, re.M))
     controller = bool(re.search(r"Controller " + MAC, out, re.I))
