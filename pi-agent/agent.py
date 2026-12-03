@@ -217,7 +217,7 @@ class Agent:
                     await self.to_server({"type": "flush"})
                 elif t == "unmute":
                     self.muted = False
-                elif t in ("flush", "state", "next", "delete"):
+                elif t in ("flush", "state", "next", "delete", "move", "select"):
                     await self.to_server({"type": t})
                 await self.broadcast(self.status())
         finally:

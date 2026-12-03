@@ -186,6 +186,9 @@ class Segmenter:
 
 
 # ----------------------------------------------------------------------- Session
+CURSORS: dict[str, str | None] = {}   # станция → маркирана стойност (ключ на команда)
+
+
 class Session:
     def __init__(self, ws: WebSocket, peer: str = "?", station: str = "") -> None:
         self.ws, self.peer, self.station = ws, peer, station or peer.split(":")[0]
@@ -252,10 +255,24 @@ class Session:
             log.info("[%s] Chrome: %s", self.station, m.get("status"))
 
     # ---- измервания: всеки запис е нов ред в базата (в реда на въвеждане)
+    @property
+    def cursor(self) -> str | None:
+        c = CURSORS.get(self.station)
+        return c if c in ENG.commands.order else (ENG.commands.order[0] if ENG.commands.order else None)
+
+    @cursor.setter
+    def cursor(self, key: str | None) -> None:
+        CURSORS[self.station] = key
+
     def state(self, event: str, key: str | None = None) -> dict:
         st = ENG.store
         return ENG.commands.state(st.current_values(self.station), st.garment(self.station), event, key,
-                                  st.entries(self.station), self.station)
+                                  st.entries(self.station), self.station, self.cursor)
+
+    def _set(self, key: str, value: float, text: str) -> None:
+        st = ENG.store
+        st.add(self.station, key, ENG.commands.labels.get(key, key), value, text)
+        self.cursor = ENG.commands.after_set(key, st.current_values(self.station))
 
     async def _apply(self, cmd) -> None:
         if not cmd.id or ENG.store is None:
@@ -266,14 +283,26 @@ class Session:
             event = "delete" if row else "delete_empty"
             key = row["key"] if row else None
             if row:
+                self.cursor = row["key"]                     # маркерът – на изтритата стойност
                 log.info("[%s] изтрит запис #%d %s %s", self.station, row["id"], row["label"], row["value"])
         elif cmd.id == "next":
             g = st.next_garment(self.station)
+            self.cursor = None                               # → първата стойност
             event = "next"
             log.info("[%s] ново изделие №%d", self.station, g)
+        elif cmd.id in ("forward", "back"):
+            self.cursor = ENG.commands.move(self.cursor, 1 if cmd.id == "forward" else -1)
+            key, event = self.cursor, "move"
+            log.info("[%s] маркер → %s", self.station, ENG.commands.labels.get(key, key))
+        elif cmd.id == "value" and cmd.value is not None:
+            key, event = self.cursor, "set"
+            if key is None:
+                return
+            self._set(key, cmd.value, cmd.text)
+            log.info("[%s] %s = %s (маркер)", self.station, ENG.commands.labels.get(key, key), cmd.value)
         elif cmd.value is not None:
             key, event = cmd.id, "set"
-            st.add(self.station, cmd.id, cmd.label.split(" – ")[0], cmd.value, cmd.text)
+            self._set(cmd.id, cmd.value, cmd.text)
         else:
             return
         state = self.state(event, key)
@@ -321,15 +350,25 @@ class Session:
     async def on_control(self, msg: dict) -> None:
         t = msg.get("type")
         # управление на изделието от страницата (диалогът) – работи и с двата двигателя
-        if t in ("state", "next", "delete") and ENG.store is not None:
+        if t in ("state", "next", "delete", "move", "select") and ENG.store is not None:
             if t == "state":
                 await self.send(self.state("init"))
             elif t == "next":
                 g = ENG.store.next_garment(self.station, only_if_used=True)
+                self.cursor = None
                 log.info("[%s] изделие №%d (от страницата)", self.station, g)
                 await self.send(self.state("next"))
+            elif t == "move":                                # {"type":"move","dir":1|-1}
+                self.cursor = ENG.commands.move(self.cursor, 1 if int(msg.get("dir", 1)) >= 0 else -1)
+                await self.send(self.state("move", self.cursor))
+            elif t == "select":                              # {"type":"select","key":"sako_gore"} – клик върху клетка
+                if msg.get("key") in ENG.commands.order:
+                    self.cursor = msg["key"]
+                await self.send(self.state("move", self.cursor))
             else:
                 row = ENG.store.delete_last(self.station)
+                if row:
+                    self.cursor = row["key"]
                 await self.send(self.state("delete" if row else "delete_empty", row["key"] if row else None))
             return
         if ENG.chrome is not None:

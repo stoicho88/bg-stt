@@ -35,6 +35,8 @@
   #meas td { padding: 10px; font-size: 28px; font-weight: 600; background: #1c1c1c; border: 4px solid #111; }
   #meas td.empty { color: #444; }
   #meas td.flash { background: #1f5f32; }
+  #meas td.cursor { border-color: #f0c040; box-shadow: inset 0 0 0 2px #f0c040; }
+  #meas td[id^="m_"] { cursor: pointer; }
   #meas td.diff { background: #1b2b45; color: #9cf; }
   #meas th.row { text-align: right; }
   #entries { list-style: none; padding: 0; margin: 0 0 14px; font-size: 16px; }
@@ -61,7 +63,7 @@
 <main id="main" class="single">
   <section>
     <h2>Parakeet (сървър) <span id="speaking" class="speaking">тишина</span></h2>
-    <div id="cmd">чакам команда… <small>напр. „сако горе дванайсет и половина“ · „изтрий“ · „следващо“</small></div>
+    <div id="cmd">чакам команда… <small>напр. „сако горе дванайсет и половина“ · само число → в жълтата клетка · „напред“ / „назад“ · „изтрий“ · „следващо“</small></div>
     <div id="garment"></div>
     <table id="meas">
       <thead><tr><th></th><th>подплата</th><th>сако</th><th>разлика</th></tr></thead>
@@ -137,6 +139,7 @@
         td.textContent = num(m.value);
         td.classList.toggle("empty", m.value == null);
         td.classList.toggle("flash", id === st.key && st.event === "set");
+        td.classList.toggle("cursor", id === st.cursor);
       }
       for (const d of st.diffs) {
         const td = $("d_" + d.id);
@@ -154,12 +157,20 @@
       }));
       if (st.event === "delete") { $("cmd").className = "miss"; $("cmd").textContent = "Изтрит последният запис"; }
       if (st.event === "delete_empty") { $("cmd").className = "miss"; $("cmd").textContent = "Няма запис за изтриване"; }
+      if (st.event === "move") { $("cmd").className = "hit"; $("cmd").textContent = "→ " + st.cursor_label; }
       if (st.event === "next") { $("cmd").className = "miss"; $("cmd").textContent = "Ново изделие №" + st.garment; }
     },
     onFinal(text, seg, info) {
       $("partial").textContent = "";
       if (text) addLine($("log"), text, `${clock()} · ${info.duration}s · ${Math.round(info.latency * 1000)} ms`);
     },
+  });
+  // клик върху клетка → маркерът там; стрелки ← → също местят маркера
+  document.querySelectorAll('#meas td[id^="m_"]').forEach((td) =>
+    td.addEventListener("click", () => stt.select(td.id.slice(2))));
+  addEventListener("keydown", (e) => {
+    if (e.code === "ArrowRight" || e.code === "ArrowDown") stt.move(1);
+    if (e.code === "ArrowLeft" || e.code === "ArrowUp") stt.move(-1);
   });
   const ptt = $("ptt");
   const down = (e) => { e.preventDefault(); ptt.classList.add("down"); stt.pttDown(); };

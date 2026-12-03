@@ -67,6 +67,8 @@
     state()   { this._send({ type: "state" }); }   // текущото изделие
     next()    { this._send({ type: "next" }); }    // ново изделие (ако текущото има записи)
     del()     { this._send({ type: "delete" }); }  // изтрий последния запис
+    move(dir) { this._send({ type: "move", dir: dir < 0 ? -1 : 1 }); }  // маркер напред (1) / назад (-1)
+    select(key) { this._send({ type: "select", key: key }); }        // маркер върху стойност (клик)
   }
   global.SttClient = SttClient;
 })(typeof window !== "undefined" ? window : globalThis);

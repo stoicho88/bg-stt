@@ -316,6 +316,12 @@ class CommandMatcher:
         self.value_cfg = cfg.get("value")            # None = команди без число
         self.actions = {aid: [ "".join(tokenize(w)) for w in a["words"]] for aid, a in cfg.get("actions", {}).items()}
         self.action_labels = {aid: a.get("label", aid) for aid, a in cfg.get("actions", {}).items()}
+        cur = cfg.get("cursor") or {}
+        self.bare_value = bool(cur.get("bare_value", True)) and self.value_cfg is not None
+        self.advance = cur.get("advance", "next_empty")           # next_empty | next | none
+        self.filler = ["".join(tokenize(w)) for w in cur.get("filler", ["см", "сантиметра"])]
+        self.order = [c["id"] for c in self.commands]
+        self.labels = {c["id"]: c["label"] for c in self.commands}
         self.enabled = True
         log.info("Заредени %d команди, %d действия, праг %.2f, стойност: %s", len(self.commands),
                  len(self.actions), self.threshold, self.value_cfg or "няма")
@@ -333,8 +339,54 @@ class CommandMatcher:
         out += ["половина", "цяло", "сантиметра"]
         return list(dict.fromkeys(out))
 
+    # ---- маркер (курсор) върху стойностите: „напред“ / „назад“ / само число
+    def move(self, cursor: str | None, step: int) -> str | None:
+        if not self.order:
+            return None
+        if cursor not in self.order:
+            return self.order[0]
+        i = self.order.index(cursor) + step
+        return self.order[max(0, min(len(self.order) - 1, i))]
+
+    def after_set(self, key: str, values: dict[str, float]) -> str:
+        """Къде отива маркерът след запис в key."""
+        if self.advance == "none" or key not in self.order:
+            return key
+        i = self.order.index(key)
+        if self.advance == "next":
+            return self.order[min(i + 1, len(self.order) - 1)]
+        n = len(self.order)
+        for j in range(1, n):                                   # следващата празна (с превъртане)
+            k = self.order[(i + j) % n]
+            if k not in values:
+                return k
+        return key
+
+    def _bare_value(self, tokens: list[str]) -> Match | None:
+        """Само число („дванайсет и половина“, „12,5 см“) → стойност за маркираното поле."""
+        if not self.bare_value:
+            return None
+        toks = _split_glued(tokens)
+        nums = find_numbers(tokens)
+        if not nums:
+            return None
+        covered = set()
+        for _, a, b in nums:
+            covered.update(range(a, b))
+        rest = [t for i, t in enumerate(toks) if i not in covered]
+        if any(max((similarity(t, f) for f in self.filler), default=0) < 0.75 and t not in ("и", "не") for t in rest):
+            return None                                          # има и други думи – не е само число
+        m = Match("value", "Стойност", 1.0, " ".join(tokens))
+        m.unit = self.value_cfg.get("unit", "")
+        m.value, m.reason = self._check_value(tokens, set())
+        if m.reason:
+            m.id = None
+        else:
+            m.label = f"Стойност – {fmt(m.value)} {m.unit}".strip()
+        return m
+
     def state(self, values: dict[str, float], garment: int, event: str, key: str | None,
-              entries: list[dict] | None = None, station: str = "") -> dict:
+              entries: list[dict] | None = None, station: str = "", cursor: str | None = None) -> dict:
         """Текущото изделие: стойности по команди + разлики (a − b)."""
         labels = {c["id"]: c["label"] for c in self.commands}
         diffs = []
@@ -347,7 +399,8 @@ class CommandMatcher:
                 "entries": [{"seq": i + 1, "id": e["id"], "ts": e["ts"][11:], "key": e["key"], "label": e["label"],
                              "value": e["value"], "text": e["text"]} for i, e in enumerate(entries or [])],
                 "values": {c["id"]: {"label": labels[c["id"]], "value": values.get(c["id"])} for c in self.commands},
-                "diffs": diffs, "complete": all(c["id"] in values for c in self.commands)}
+                "diffs": diffs, "complete": all(c["id"] in values for c in self.commands),
+                "cursor": cursor, "cursor_label": self.labels.get(cursor, ""), "order": self.order}
 
     def _best(self, slot: str, tokens: list[str]) -> tuple[str | None, float, str]:
         """Най-добрата стойност за слота; при равенство печели по-късната дума (поправка в речта)."""
@@ -415,6 +468,11 @@ class CommandMatcher:
                         m.label = f"{cmd['label']} – {fmt(m.value)} {m.unit}".strip()
                 return m
 
+        if all(found[s]["value"] is None for s in self.slots):   # само число → маркираната стойност
+            bare = self._bare_value(tokens)                     # (преди действията: „цяло и три“ ≠ „изтри“)
+            if bare is not None:
+                bare.text, bare.slots = text, found
+                return bare
         act = self._action(tokens)
         if act:
             return Match(act[0], self.action_labels[act[0]], act[1], text, found)
