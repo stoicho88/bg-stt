@@ -99,6 +99,31 @@ python3 agent_lite.py                                # тест
 ./deploy/agent-service.sh install --root             # услуга (сама избира agent_lite.py)
 ```
 
+### Bluetooth слушалки на старо устройство (без интернет)
+
+На стара система (Arch ARM 2019, pacman 5.1) пакетите се вземат от **архива на Arch Linux ARM**
+(`tardis.tiny-vps.com/aarm`) от датата, която съвпада с инсталираните версии (`.pkg.tar.xz`).
+
+```bash
+# 1) на устройството
+pacman -Q > /home/alarm/installed.txt
+# 2) на компютъра с интернет
+cd pi-agent/offline
+scp alarm@IP:/home/alarm/installed.txt .
+./download-bluetooth.sh installed.txt        # сама намира датата → bg-stt-bluetooth-offline.tar.gz
+scp bg-stt-bluetooth-offline.tar.gz alarm@IP:~/
+# 3) на устройството (root) – ПРЕДИ ТОВА копие на SD картата!
+tar xzf bg-stt-bluetooth-offline.tar.gz && cd bg-stt-bluetooth && ./install-bluetooth.sh
+```
+
+Инсталира BlueZ, PulseAudio и `pulseaudio-bluetooth` (само липсващото, без връщане на версии)
+и пуска PulseAudio в системен режим с Bluetooth (HSP). Агентът го ползва автоматично:
+- включва адаптера и свързва сдвоените слушалки (и наново, ако изпаднат);
+- превключва ги в профил с микрофон и ги предпочита пред USB (`MIC_PRIORITY`);
+- праща статус `bt` към страницата; страницата може да търси и сдвоява (`bt_scan`, `bt_pair`…).
+
+⚠ Микрофонът по Bluetooth (HSP) е 8 kHz – разпознаването е по-слабо от USB. Тествай с един модел.
+
 ### Агентът като услуга (daemon)
 
 ```bash
@@ -272,6 +297,12 @@ CHROME_LOCAL=1                      # разпознаване на машина
 Силата се задава с `FEEDBACK_VOLUME` (0–1).
 
 Във фронтенда: `onCommand` (банер с последната команда) и `onMeasurements` (таблица 2×2 + разлики).
+
+**Bluetooth от страницата** (лекият агент, ако има `bluetoothctl`):
+`status.bt = {enabled, available, powered, busy, devices:[{mac, name, paired, connected, headset, battery}]}`;
+команди `{"type":"bt_scan","seconds":12}` → `{"type":"bt_scan","devices":[{mac,name}]}`,
+`bt_pair` / `bt_connect` / `bt_disconnect` / `bt_remove` с `mac`, `bt_power` с `on`;
+грешки – `{"type":"bt_error","message"}`.
 
 **Управление от страницата** (през агента): `{"type":"state"}` – покажи текущото изделие;
 `{"type":"next"}` – ново изделие (само ако текущото има записи); `{"type":"delete"}` – изтрий

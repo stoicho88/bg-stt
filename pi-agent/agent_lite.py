@@ -4,6 +4,8 @@
 
 Звук:  запис през `parec` (PulseAudio), `arecord` или директно през libasound (ALSA, ctypes),
        16 kHz моно; сигнали през `paplay`, `aplay` или директно през libasound.
+Bluetooth (ако има bluetoothctl): включва адаптера, свързва сдвоените слушалки, превключва ги в
+профил с микрофон (PulseAudio) и праща статус; страницата може да търси/сдвоява (bt_* съобщения).
 Протоколът към сървъра и към страницата е същият като на agent.py:
   ws://127.0.0.1:8765  ← страницата (status, level, partial, final, command, measurements…)
   ws://СЪРВЪР:8000/ws/stt?station=…  → сървъра
@@ -40,7 +42,8 @@ except ImportError:                                   # 3.13+
     audioop = None
 
 sys.path.insert(0, str(Path(__file__).parent))
-from pulse_select import pulse_available, pulse_choose, pulse_set_default_sink  # noqa: E402
+from pulse_select import bt_headset_profile, pulse_available, pulse_choose, pulse_set_default_sink  # noqa: E402
+import bt_ctl  # noqa: E402
 import alsa_ctypes  # noqa: E402
 
 # ------------------------------------------------------------------ настройки
@@ -66,6 +69,7 @@ GAIN = float(os.getenv("MIC_GAIN", "1.0"))
 MIC_DEVICE = os.getenv("MIC_DEVICE", "").strip()
 FEEDBACK = os.getenv("FEEDBACK", "beep").lower()
 FEEDBACK_VOLUME = float(os.getenv("FEEDBACK_VOLUME", "0.25"))
+BLUETOOTH = os.getenv("BLUETOOTH", "auto").lower()          # auto | off
 RATE = 16000
 CHUNK = RATE // 10 * 2                                 # 100 ms, int16
 
@@ -360,6 +364,10 @@ class Agent:
             shutil.which("parec") or shutil.which("parecord") or shutil.which("pacat"))
         self.rec_proc = None
         self.last_level = 0.0
+        self.bt_enabled = BLUETOOTH != "off" and bt_ctl.available()
+        self.bt = {"available": False, "powered": False, "devices": [], "busy": ""}
+        self.bt_lock = None                 # asyncio.Lock – създава се в цикъла
+        self.bt_last_connect = {}
 
     @property
     def sending(self):
@@ -370,7 +378,8 @@ class Agent:
     def status(self):
         return {"type": "status", "server": "connected" if self.server else "disconnected",
                 "mic": "ok" if self.mic_ok else "error", "mode": MODE, "sending": self.sending,
-                "mic_name": self.mic_name, "mic_kind": self.mic_kind}
+                "mic_name": self.mic_name, "mic_kind": self.mic_kind,
+                "bt": dict(self.bt, enabled=self.bt_enabled)}
 
     async def broadcast(self, msg):
         data = msg if isinstance(msg, str) else json.dumps(msg, ensure_ascii=False)
@@ -479,6 +488,76 @@ class Agent:
             self.audio_q.get_nowait()
         self.audio_q.put_nowait(pcm)
 
+    # ------------------------------------------------------------ Bluetooth
+    async def _bt(self, fn, *args):
+        """Блокираща bluetoothctl операция в отделна нишка, една по една."""
+        async with self.bt_lock:
+            return await asyncio.get_running_loop().run_in_executor(None, fn, *args)
+
+    async def bt_refresh(self):
+        st = await self._bt(bt_ctl.status)
+        st["busy"] = self.bt.get("busy", "")
+        changed = st != self.bt
+        self.bt = st
+        if changed:
+            await self.broadcast(self.status())
+        return st
+
+    async def bt_loop(self):
+        if not self.bt_enabled:
+            return
+        log.info("Bluetooth: управление през bluetoothctl")
+        while True:
+            try:
+                st = await self.bt_refresh()
+                if st["available"] and not st["powered"]:
+                    log.info("Bluetooth: включвам адаптера")
+                    await self._bt(bt_ctl.power, True)
+                for d in st["devices"]:
+                    if d["connected"] and d["headset"] and self.use_pulse:
+                        await asyncio.get_running_loop().run_in_executor(None, bt_headset_profile)
+                    elif d["paired"] and d["headset"] and not d["connected"]:
+                        last = self.bt_last_connect.get(d["mac"], 0)
+                        if time.monotonic() - last > 20:            # автоматично свързване
+                            self.bt_last_connect[d["mac"]] = time.monotonic()
+                            log.info("Bluetooth: свързвам %s (%s)", d["name"], d["mac"])
+                            await self._bt(bt_ctl.connect, d["mac"])
+            except Exception as e:  # noqa: BLE001
+                log.warning("Bluetooth: %s", e)
+            await asyncio.sleep(8)
+
+    async def bt_command(self, m):
+        t, mac = m.get("type"), (m.get("mac") or "").upper()
+        if not self.bt_enabled:
+            await self.broadcast({"type": "bt_error", "message": "Bluetooth не е наличен (няма bluetoothctl)"})
+            return
+        labels = {"bt_scan": "търся…", "bt_pair": "сдвоявам…", "bt_connect": "свързвам…",
+                  "bt_disconnect": "прекъсвам…", "bt_remove": "премахвам…", "bt_power": "…"}
+        self.bt["busy"] = labels.get(t, "")
+        await self.broadcast(self.status())
+        try:
+            if t == "bt_scan":
+                found = await self._bt(bt_ctl.scan, int(m.get("seconds") or 12))
+                await self.broadcast({"type": "bt_scan", "devices": found})
+            elif t == "bt_pair" and mac:
+                d = await self._bt(bt_ctl.pair, mac)
+                if not d["paired"]:
+                    await self.broadcast({"type": "bt_error", "message": "Сдвояването не успя – слушалките в режим на сдвояване ли са?"})
+            elif t == "bt_connect" and mac:
+                await self._bt(bt_ctl.connect, mac)
+            elif t == "bt_disconnect" and mac:
+                await self._bt(bt_ctl.disconnect, mac)
+            elif t == "bt_remove" and mac:
+                await self._bt(bt_ctl.remove, mac)
+            elif t == "bt_power":
+                await self._bt(bt_ctl.power, bool(m.get("on", True)))
+        except Exception as e:  # noqa: BLE001
+            await self.broadcast({"type": "bt_error", "message": str(e)})
+        finally:
+            self.bt["busy"] = ""
+            await self.bt_refresh()
+            await self.broadcast(self.status())
+
     # -------------------------------------------------------------- сървър
     async def server_loop(self):
         q = {"station": STATION_ID}
@@ -576,6 +655,9 @@ class Agent:
                     self.muted = False
                 elif t in ("flush", "state", "next", "delete"):
                     await self.to_server({"type": t})
+                elif t and t.startswith("bt_"):
+                    asyncio.ensure_future(self.bt_command(m))       # не блокира страницата
+                    continue
                 await self.broadcast(self.status())
         except WSClosed:
             pass
@@ -593,8 +675,9 @@ class Agent:
         log.info("Лек агент (Python %s, %s) – локален WebSocket ws://%s:%s, режим %s, звук: %s",
                  sys.version.split()[0], ws_impl, LOCAL_HOST, LOCAL_PORT, MODE,
                  "PulseAudio" if self.use_pulse else ("arecord" if shutil.which("arecord") else "ALSA (libasound)"))
+        self.bt_lock = asyncio.Lock()
         try:
-            await asyncio.gather(self.mic_loop(), self.server_loop())
+            await asyncio.gather(self.mic_loop(), self.server_loop(), self.bt_loop())
         finally:
             srv.close()
 

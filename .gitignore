@@ -5,6 +5,7 @@
 .venv/
 __pycache__/
 pi-agent/offline/*.tar.gz
+pi-agent/offline/bt-pkgs/
 pi-agent/offline/pkgs/
 pi-agent/offline/wheels/
 segments/

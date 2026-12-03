@@ -8,7 +8,7 @@ AGENT=$(cd .. && pwd)
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 D="$TMP/bg-stt-agent"
 mkdir -p "$D/deploy" "$D/frontend"
-cp "$AGENT"/{agent_lite.py,alsa_ctypes.py,pulse_select.py,settings.py,.env.example} "$D/"
+cp "$AGENT"/{agent_lite.py,alsa_ctypes.py,bt_ctl.py,pulse_select.py,settings.py,.env.example} "$D/"
 cp "$AGENT/../deploy/agent-service.sh" "$D/deploy/"
 cp "$AGENT/../frontend/"* "$D/frontend/"
 tar czf bg-stt-agent-lite.tar.gz -C "$TMP" bg-stt-agent

@@ -26,7 +26,7 @@ from pathlib import Path
 
 DEFAULT_PKGS = ["python", "python-numpy", "python-cffi", "python-websockets",
                 "portaudio", "libpulse", "espeak-ng", "alsa-utils"]
-REPOS = ["core", "extra", "alarm"]
+REPOS = ["core", "extra", "community", "alarm"]   # community – до 2023 г.
 # Има ги във всяка инсталация на Arch – пропускат се по подразбиране (--full ги включва)
 BASE = {"filesystem", "glibc", "gcc-libs", "bash", "sh", "coreutils", "systemd", "systemd-libs",
         "util-linux", "util-linux-libs", "linux-api-headers", "tzdata", "iana-etc", "pacman",
@@ -92,11 +92,17 @@ def main() -> None:
     ap.add_argument("--full", action="store_true", help="включи и базовите библиотеки")
     ap.add_argument("--out", default=str(Path(__file__).with_name("pkgs")))
     ap.add_argument("--db-dir", default="", help="(за тестове) локални .db файлове вместо сваляне")
+    ap.add_argument("--installed", default="", help="изход от `pacman -Q` на устройството – тези пакети не се свалят")
+    ap.add_argument("--repos", default=",".join(REPOS))
     a = ap.parse_args()
 
     by_name: dict[str, dict] = {}
     providers: dict[str, list[str]] = {}
-    for repo in REPOS:
+    installed = set()
+    if a.installed:
+        installed = {l.split()[0] for l in Path(a.installed).read_text().splitlines() if l.strip()}
+        print(f"Инсталирани на устройството: {len(installed)} пакета – тях не ги свалям")
+    for repo in a.repos.split(","):
         try:
             raw = (Path(a.db_dir) / f"{repo}.db").read_bytes() if a.db_dir else \
                 fetch(f"{a.mirror}/{a.arch}/{repo}/{repo}.db")
@@ -131,7 +137,7 @@ def main() -> None:
         if name in seen:
             continue
         seen.add(name)
-        if not a.full and name in BASE and name not in a.pkgs:
+        if name not in a.pkgs and (name in installed or (not a.full and not installed and name in BASE)):
             continue
         want.append(by_name[name])
         todo += by_name[name]["depends"]

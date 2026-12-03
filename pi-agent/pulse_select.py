@@ -53,6 +53,8 @@ def classify(s):
     name = s["name"].lower()
     if name.endswith(".monitor") or "monitor" in s["desc"].lower():
         return "", None
+    if name.startswith("bluez_source."):        # Bluetooth слушалки (профил с микрофон)
+        return "bluetooth", None
     if ".usb-" in name or "usb" in name:
         port = s["ports"].get(s["active_port"])
         if port and port["avail"] == "not available":
@@ -72,7 +74,7 @@ def classify(s):
 
 
 def _rank(kind):
-    pr = [p.strip() for p in os.getenv("MIC_PRIORITY", "usb,jack,internal,other").split(",") if p.strip()]
+    pr = [p.strip() for p in os.getenv("MIC_PRIORITY", "bluetooth,usb,jack,internal,other").split(",") if p.strip()]
     return len(pr) - pr.index(kind) if kind in pr else 0
 
 
@@ -103,7 +105,7 @@ def pulse_choose(manual=""):
 
 def pulse_set_default_sink(source):
     """Звукът за обратна връзка – към същата карта като микрофона."""
-    card = re.sub(r"^alsa_input\.", "", source).rsplit(".", 1)[0]
+    card = re.sub(r"^(alsa_input|bluez_source)\.", "", source).rsplit(".", 1)[0]
     try:
         for line in _pactl("list", "short", "sinks").splitlines():
             parts = line.split("\t")
@@ -113,3 +115,22 @@ def pulse_set_default_sink(source):
     except Exception:  # noqa: BLE001
         pass
     return None
+
+
+def bt_headset_profile():
+    """Bluetooth картите → профил с микрофон (HSP/HFP). Връща имената на картите."""
+    cards = []
+    try:
+        for line in _pactl("list", "short", "cards").splitlines():
+            parts = line.split("\t")
+            if len(parts) > 1 and parts[1].startswith("bluez_card."):
+                cards.append(parts[1])
+                for prof in ("headset_head_unit", "handsfree_head_unit"):
+                    try:
+                        _pactl("set-card-profile", parts[1], prof)
+                        break
+                    except Exception:  # noqa: BLE001
+                        continue
+    except Exception:  # noqa: BLE001
+        pass
+    return cards

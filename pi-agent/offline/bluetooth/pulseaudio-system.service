@@ -1,0 +1,12 @@
+[Unit]
+Description=PulseAudio (системен режим) за bg-stt
+After=dbus.service bluetooth.service sound.target
+Wants=bluetooth.service
+
+[Service]
+ExecStart=/usr/bin/pulseaudio --system --daemonize=no --disallow-exit --log-target=journal
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
