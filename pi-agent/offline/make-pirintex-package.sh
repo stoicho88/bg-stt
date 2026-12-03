@@ -23,6 +23,26 @@ cp "$AG"/{agent_lite.py,alsa_ctypes.py,bt_ctl.py,pulse_select.py,settings.py,.en
 cp "$ROOT/deploy/agent-service.sh" "$P/agent/deploy/"
 cp "$ROOT/frontend/"* "$P/agent/frontend/"
 
+echo "== 3. Firmware за USB Bluetooth донгли (TP-Link UB500 / RTL8761BU, ASUS BT400 / BCM20702A1)"
+mkdir -p "$P/firmware/rtl_bt" "$P/firmware/brcm"
+fw() {   # fw ПЪТ URL… – от /lib/firmware на този компютър или от интернет
+  local rel=$1; shift
+  for src in "/lib/firmware/$rel" "/usr/lib/firmware/$rel"; do
+    [ -f "$src" ] && { cp "$src" "$P/firmware/$rel"; echo "  $rel (локално)"; return; }
+  done
+  for u in "$@"; do
+    curl -sSfL -o "$P/firmware/$rel" "$u" 2>/dev/null && { echo "  $rel ($u)"; return; }
+  done
+  echo "  !! $rel не е намерен"; rm -f "$P/firmware/$rel"
+}
+LF=https://raw.githubusercontent.com/endlessm/linux-firmware/master
+fw rtl_bt/rtl8761bu_fw.bin "$LF/rtl_bt/rtl8761bu_fw.bin"
+fw rtl_bt/rtl8761bu_config.bin "$LF/rtl_bt/rtl8761bu_config.bin"
+fw rtl_bt/rtl8761b_fw.bin "$LF/rtl_bt/rtl8761b_fw.bin"
+fw rtl_bt/rtl8761b_config.bin "$LF/rtl_bt/rtl8761b_config.bin"
+fw brcm/BCM20702A1-0b05-17cb.hcd \
+  https://raw.githubusercontent.com/winterheart/broadcom-bt-firmware/master/brcm/BCM20702A1-0b05-17cb.hcd
+
 cp install-all.sh onboard-bt.sh "$P/"
 (cd "$ROOT" && git log -1 --format='%h %ci' 2>/dev/null || date) > "$P/VERSION"
 tar czf bg-stt-pirintex-offline.tar.gz -C "$TMP" bg-stt-pirintex

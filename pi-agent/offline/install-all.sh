@@ -44,6 +44,11 @@ setenv() { grep -q "^$1=" "$AGENT_DIR/.env" && sed -i "s|^$1=.*|$1=$2|" "$AGENT_
 setenv FEEDBACK "$FEEDBACK"
 grep -E "^(STT_SERVER_URL|STATION_ID|FEEDBACK)=" "$AGENT_DIR/.env"
 
+if [ "$BT" = 1 ] && [ -d firmware ]; then
+  echo; echo "######## Firmware за USB Bluetooth донгли → /usr/lib/firmware"
+  (cd firmware && find . -type f | while read -r f; do
+     install -D -m 644 "$f" "/usr/lib/firmware/${f#./}"; echo "  ${f#./}"; done)
+fi
 if [ "$BT" = 1 ]; then
   echo; echo "######## Bluetooth (BlueZ + PulseAudio от Debian, /opt/bg-bt)"
   (cd bluetooth && ./install.sh)
